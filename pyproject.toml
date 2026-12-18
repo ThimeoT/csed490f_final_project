@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "translator"
+version = "0.1.0"
+description = "Real-time hybrid edge/cloud EN<->KO speech translator on Raspberry Pi 5 (CSED490F, Team 5)"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy",
+    "pyyaml",
+    "soundfile",
+    "psutil",
+    "onnxruntime",          # Silero VAD (ONNX)
+    "piper-tts>=1.3",       # TTS EN + KO (OHF-Voice/piper1-gpl)
+    "transformers",         # tokenizers (NLLB) + S0 models
+    "sentencepiece",
+    "httpx",                # client of the remote tier (S3)
+    "fastapi",
+    "uvicorn[standard]",
+]
+
+[project.optional-dependencies]
+# S0 baseline: PyTorch FP32 eager
+s0 = ["torch"]
+# S1: INT8 runtimes
+s1 = ["faster-whisper", "ctranslate2"]
+# S2: HailoRT is NOT on PyPI -> `sudo apt install hailo-all` on the Pi, then create the venv with
+# `python3 -m venv --system-site-packages .venv` so hailo_platform is visible.
+# As in Lab 6 (hailo-venv), the HailoRT bindings are built against numpy 1.x -> pin numpy<2.
+hailo = ["numpy<2", "faster-whisper", "ctranslate2"]
+# Offline model conversion (laptop): NLLB -> CTranslate2
+convert = ["torch", "ctranslate2"]
+# Managing the cloud tier from the Pi / laptop: scripts/cloud.py (the instance itself uses cloud/requirements.txt)
+cloud = ["vastai"]
+# Evaluation and plots
+eval = ["huggingface_hub", "jiwer", "sacrebleu", "pandas", "matplotlib"]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
