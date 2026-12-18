@@ -1,0 +1,13 @@
+faster-whisper
+ctranslate2
+transformers
+sentencepiece
+fastapi
+uvicorn[standard]
+numpy
+vastai                  # idle auto-stop (the instance stops itself)
+# CUDA libraries used by CTranslate2 / faster-whisper on GPU (cuBLAS 12 + cuDNN 9)
+nvidia-cublas-cu12
+nvidia-cudnn-cu12==9.*
+# only for the one-time NLLB-3.3B -> CTranslate2 conversion
+torch

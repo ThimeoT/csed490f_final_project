@@ -1,0 +1,55 @@
+# Test config for the laptop: S1 backends (no Hailo) + async pipeline + router + cloud tier.
+# Lets us test the whole cloud path (tunnel, routing, fallback) before running on the Pi.
+# Not one of the compared conditions.
+name: s3_laptop
+source_lang: auto
+
+vad:
+  backend: silero
+  model: models/silero/silero_vad.onnx
+  threshold: 0.5
+  min_silence_ms: 500
+  speech_pad_ms: 100
+  max_utterance_s: 20
+
+asr:
+  backend: faster_whisper
+  model: base                # downloaded by faster-whisper (Systran/faster-whisper-base)
+  compute_type: int8
+  beam_size: 1
+
+mt:
+  backend: ct2_nllb
+  model: models/ct2/nllb-200-distilled-600M-int8
+  tokenizer: facebook/nllb-200-distilled-600M
+  compute_type: int8
+  beam_size: 1
+
+tts:
+  backend: piper
+  voices:
+    en: models/piper/en_US-lessac-medium.onnx
+    ko: models/piper/ko_KR-kss-medium.onnx
+
+pipeline:
+  mode: async
+  num_threads: 4
+  queue_size: 4
+
+router:
+  enabled: true
+  rtt_probe_interval_s: 2
+  # Rules (thresholds to tune on a held-out set of FLEURS utterances):
+  max_local_duration_s: 6.0    # longer utterances -> cloud (decided before ASR)
+  max_queue_depth: 2           # edge backlog -> cloud (decided before ASR)
+  min_avg_logprob: -0.8        # low edge ASR confidence -> redo on the cloud (after edge ASR)
+  max_rtt_ms: 300              # never offload if the network is slower than this
+
+cloud:
+  ssh_host: ${VAST_HOST}       # empty -> no automatic tunnel (open it yourself, see README)
+  ssh_port: ${VAST_PORT}
+  ssh_user: ${VAST_USER:-root}
+  ssh_key: ${VAST_SSH_KEY:-}
+  local_port: 8001             # tunnel: 127.0.0.1:8001 on the Pi -> 127.0.0.1:8001 on the instance
+  remote_port: 8001
+  timeout_s: 10

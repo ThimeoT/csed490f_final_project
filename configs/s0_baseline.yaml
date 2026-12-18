@@ -1,0 +1,34 @@
+# Condition C1 = S0 baseline: PyTorch FP32 eager, beam search B=5, sequential, Pi 5 CPU only.
+name: s0_baseline
+source_lang: auto            # auto (Whisper language detection) | en | ko
+
+vad:
+  backend: silero
+  model: models/silero/silero_vad.onnx
+  threshold: 0.5
+  min_silence_ms: 500        # silence needed to close an utterance (= "end of speech")
+  speech_pad_ms: 100
+  max_utterance_s: 20
+
+asr:
+  backend: hf_whisper
+  model: openai/whisper-base
+  beam_size: 5
+
+mt:
+  backend: hf_nllb
+  model: facebook/nllb-200-distilled-600M
+  beam_size: 5
+
+tts:
+  backend: piper
+  voices:
+    en: models/piper/en_US-lessac-medium.onnx
+    ko: models/piper/ko_KR-kss-medium.onnx
+
+pipeline:
+  mode: sequential           # sequential | async (producer-consumer queues)
+  num_threads: 4             # Pi 5 = 4 cores
+
+router:
+  enabled: false

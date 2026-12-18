@@ -1,0 +1,38 @@
+# S1: INT8 runtimes (faster-whisper / CTranslate2 / ONNX Runtime) + greedy decoding.
+# Ablation configs: vary one field at a time (e.g. beam_size: 5, or compute_type: float32).
+name: s1_int8
+source_lang: auto
+
+vad:
+  backend: silero
+  model: models/silero/silero_vad.onnx
+  threshold: 0.5
+  min_silence_ms: 500
+  speech_pad_ms: 100
+  max_utterance_s: 20
+
+asr:
+  backend: faster_whisper
+  model: base                # downloaded by faster-whisper (Systran/faster-whisper-base)
+  compute_type: int8
+  beam_size: 1
+
+mt:
+  backend: ct2_nllb
+  model: models/ct2/nllb-200-distilled-600M-int8
+  tokenizer: facebook/nllb-200-distilled-600M
+  compute_type: int8
+  beam_size: 1
+
+tts:
+  backend: piper
+  voices:
+    en: models/piper/en_US-lessac-medium.onnx
+    ko: models/piper/ko_KR-kss-medium.onnx
+
+pipeline:
+  mode: sequential
+  num_threads: 4
+
+router:
+  enabled: false

@@ -1,0 +1,41 @@
+# Condition C2 = S1 + S2: Whisper encoder on Hailo-8L, KV-cached decoder + MT + TTS on CPU,
+# asynchronous producer-consumer pipeline (consecutive utterances overlap).
+name: s2_npu
+source_lang: auto
+
+vad:
+  backend: silero
+  model: models/silero/silero_vad.onnx
+  threshold: 0.5
+  min_silence_ms: 500
+  speech_pad_ms: 100
+  max_utterance_s: 20
+
+asr:
+  backend: hailo_whisper
+  model: base
+  encoder_hef: models/hailo/whisper_base_encoder.hef   # compiled for Hailo-8L
+  decoder: models/hailo/whisper_base_decoder           # CPU decoder (ONNX/CT2), KV-cached
+  beam_size: 1
+  chunk_s: 10                # Hailo encoder takes a fixed-size input (to confirm in P1)
+
+mt:
+  backend: ct2_nllb
+  model: models/ct2/nllb-200-distilled-600M-int8
+  tokenizer: facebook/nllb-200-distilled-600M
+  compute_type: int8
+  beam_size: 1
+
+tts:
+  backend: piper
+  voices:
+    en: models/piper/en_US-lessac-medium.onnx
+    ko: models/piper/ko_KR-kss-medium.onnx
+
+pipeline:
+  mode: async
+  num_threads: 4
+  queue_size: 4
+
+router:
+  enabled: false
