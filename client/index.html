@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>EN ⇄ KO live translator</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; }
+    button { font-size: 1rem; padding: .5rem 1.2rem; }
+    #status { color: #666; margin-left: .8rem; }
+    .turn { border-bottom: 1px solid #ddd; padding: .6rem 0; }
+    .src { color: #555; }
+    .tgt { font-size: 1.25rem; margin-top: .2rem; }
+    .tag { font-size: .75rem; color: #888; }
+    .badge { margin-left: .8rem; padding: .15rem .5rem; border-radius: .6rem; font-size: .8rem; background: #eee; }
+    .badge.on { background: #d7f5dd; color: #145a24; }
+    .badge.off { background: #fde2e1; color: #8a1c17; }
+  </style>
+</head>
+<body>
+  <h1>EN ⇄ KO live translator</h1>
+  <p>
+    <button id="toggle">Start</button>
+    <label><input type="checkbox" id="speak" checked> play audio</label>
+    <span id="status">idle</span>
+    <span id="cloud" class="badge" hidden>cloud: ?</span>
+  </p>
+  <div id="log"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
