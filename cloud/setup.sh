@@ -3,6 +3,9 @@
 # Idempotent: skips what is already done.
 set -e
 cd "$(dirname "$0")"
+# Vast.ai images keep their Python in /venv/main, activated by ~/.bashrc only in interactive shells:
+# activate it here (the system Python is Debian-managed and refuses pip installs).
+if [ -z "${VIRTUAL_ENV:-}" ] && [ -f /venv/main/bin/activate ]; then . /venv/main/bin/activate; fi
 
 if [ ! -f .deps_ok ]; then
   echo "[setup] installing Python dependencies (first time only, a few minutes) ..."
@@ -22,10 +25,12 @@ else
 fi
 
 if [ ! -f models/nllb-3.3B-ct2/model.bin ]; then
-  echo "[setup] converting NLLB-3.3B to CTranslate2 FP16 (first time only, downloads ~13 GB) ..."
-  ct2-transformers-converter --model facebook/nllb-200-3.3B --output_dir models/nllb-3.3B-ct2 \
-    --quantization float16 --force
+  # NLLB-3.3B already converted to CTranslate2 by OpenNMT (INT8 weights, ~3.3 GB): converting the original
+  # checkpoint ourselves needs torch and a ~18 GB download (about 1 h on a typical instance).
+  # The weights are loaded on the GPU with the server's compute type (float16 by default).
+  echo "[setup] downloading NLLB-3.3B for CTranslate2 (OpenNMT/nllb-200-3.3B-ct2-int8, ~3.3 GB) ..."
+  python3 -c "from huggingface_hub import snapshot_download as d; d('OpenNMT/nllb-200-3.3B-ct2-int8', local_dir='models/nllb-3.3B-ct2')"
 else
-  echo "[setup] NLLB-3.3B already converted"
+  echo "[setup] NLLB-3.3B already downloaded"
 fi
 echo "[setup] done"

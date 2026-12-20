@@ -3,6 +3,9 @@
     python scripts/cloud.py up        # after renting: find the instance, write .env, install + start the cloud server
     python scripts/cloud.py status    # instances and cost so far, tunnel, cloud server health
     python scripts/cloud.py down      # destroy the instance(s) and CHECK that none is left (billing stopped)
+    python scripts/cloud.py up --host ssh5.vast.ai --port 12345
+                                      # instance rented by a TEAM (no API access): give the SSH address shown
+                                      # on the instance card ("Connect"); destroy it on the website afterwards
 
 Needs the Vast.ai CLI (`pip install vastai`) with your API key stored once:
     vastai set api-key <YOUR_KEY>      (vast.ai console > Account > API Keys)
@@ -137,7 +140,10 @@ def cmd_up(args) -> None:
     print(f"{BOLD}Cloud tier: setup of the rented Vast.ai instance{END}")
 
     print("[1/6] Looking for your instance ...", end=" ", flush=True)
-    inst = pick_instance(list_instances(), args.id)
+    if args.host:   # manual mode: no Vast.ai API (instance rented by a team)
+        inst = {"id": None, "ssh_host": args.host, "ssh_port": args.port, "actual_status": "running"}
+    else:
+        inst = pick_instance(list_instances(), args.id)
     t0 = time.time()
     while inst.get("actual_status") != "running":
         if time.time() - t0 > 600:
@@ -145,7 +151,7 @@ def cmd_up(args) -> None:
         print(f"\n      status '{inst.get('actual_status')}', waiting ...", end="", flush=True)
         time.sleep(15)
         inst = pick_instance(list_instances(), inst["id"])
-    print(f"{OK}\n      {describe(inst)}")
+    print(f"{OK}\n      {describe(inst) if inst['id'] else f'{args.host}:{args.port} (manual mode)'}")
 
     print("[2/6] Writing VAST_HOST / VAST_PORT to .env ...", end=" ", flush=True)
     write_env_values({"VAST_HOST": inst["ssh_host"], "VAST_PORT": str(inst["ssh_port"])})
@@ -259,12 +265,16 @@ def main() -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
     up = sub.add_parser("up", help="set up and start the cloud server on the rented instance")
     up.add_argument("--id", type=int, help="instance id (if you have several)")
+    up.add_argument("--host", help="manual mode, without the Vast.ai API: SSH host of the instance")
+    up.add_argument("--port", type=int, help="manual mode: SSH port of the instance")
     up.add_argument("--idle-stop-min", type=float, default=30,
                     help="the instance stops itself after this many idle minutes (0 = never)")
     sub.add_parser("status", help="instances, cost so far, tunnel and server health")
     down = sub.add_parser("down", help="destroy the instance(s) and verify that none is left")
     down.add_argument("--yes", action="store_true", help="do not ask for confirmation")
     args = ap.parse_args()
+    if args.cmd == "up" and bool(args.host) != bool(args.port):
+        ap.error("--host and --port go together")
     {"up": cmd_up, "status": cmd_status, "down": cmd_down}[args.cmd](args)
 
 

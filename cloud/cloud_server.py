@@ -1,4 +1,4 @@
-"""Cloud tier (S3), runs on the Vast.ai RTX 4090: Whisper-large-v3-turbo + NLLB-3.3B, FP16 on GPU.
+"""Cloud tier (S3), runs on the Vast.ai RTX 4090: Whisper-large-v3-turbo + NLLB-3.3B (OpenNMT CTranslate2 INT8 weights), FP16 compute on GPU.
 
 Installed and started by `python scripts/cloud.py up` (copies this folder, runs setup.sh then start.sh).
 It listens on 127.0.0.1:8001 only: the Raspberry Pi reaches it through its SSH tunnel.

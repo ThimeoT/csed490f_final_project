@@ -3,6 +3,8 @@
 # Logs: ~/cloud/server.log   Attach: tmux attach -t cloud_server
 set -e
 cd "$(dirname "$0")"
+# same Python as setup.sh (/venv/main on Vast.ai images)
+if [ -z "${VIRTUAL_ENV:-}" ] && [ -f /venv/main/bin/activate ]; then . /venv/main/bin/activate; fi
 
 if tmux has-session -t cloud_server 2>/dev/null; then
   echo "[start] cloud_server is already running"
@@ -20,9 +22,11 @@ done
   || echo "[start] WARNING: CONTAINER_ID not found, idle auto-stop will only log a warning"
 
 # make the pip-installed cuBLAS / cuDNN visible to CTranslate2
-LIBS=$(python3 -c 'import os, nvidia.cublas.lib, nvidia.cudnn.lib; print(os.path.dirname(nvidia.cublas.lib.__file__) + ":" + os.path.dirname(nvidia.cudnn.lib.__file__))')
+# (__path__, not __file__: recent nvidia-* wheels are namespace packages without __init__.py)
+LIBS=$(python3 -c 'import nvidia.cublas.lib as b, nvidia.cudnn.lib as d; print(list(b.__path__)[0] + ":" + list(d.__path__)[0])')
+PY=$(command -v python3)   # absolute path: an already running tmux server may not have the venv in its PATH
 # CONTAINER_ID / CONTAINER_API_KEY are passed explicitly: tmux does not always inherit the container env
 tmux new-session -d -s cloud_server \
   "export LD_LIBRARY_PATH=$LIBS:\$LD_LIBRARY_PATH CONTAINER_ID=${CONTAINER_ID:-} CONTAINER_API_KEY=${CONTAINER_API_KEY:-} IDLE_STOP_MIN=${IDLE_STOP_MIN:-30}; \
-   uvicorn cloud_server:app --host 127.0.0.1 --port 8001 2>&1 | tee server.log"
+   $PY -m uvicorn cloud_server:app --host 127.0.0.1 --port 8001 2>&1 | tee server.log"
 echo "[start] cloud_server started (tmux session cloud_server), loading models ..."
