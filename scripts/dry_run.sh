@@ -31,7 +31,8 @@ step "0. Environment"
 python - <<'EOF'
 import sys, numpy, importlib
 print("python", sys.version.split()[0], "| numpy", numpy.__version__, "(must be < 2 for HailoRT)")
-for m in ("onnxruntime", "faster_whisper", "ctranslate2", "torch", "piper", "jiwer", "sacrebleu"):
+# torch first, as in translator/__init__.py (loading CTranslate2's OpenBLAS first breaks torch on aarch64)
+for m in ("torch", "onnxruntime", "faster_whisper", "ctranslate2", "piper", "jiwer", "sacrebleu"):
     try:
         mod = importlib.import_module(m); print(f"  {m:15s} {getattr(mod, '__version__', 'ok')}")
     except Exception as e:
@@ -41,7 +42,7 @@ try:
 except Exception as e:
     print("  hailo_platform  MISSING (S2/S3 impossible):", e)
 EOF
-command -v hailortcli >/dev/null && hailortcli fw-control identify 2>/dev/null | grep -E "Firmware Version|Device Architecture"
+command -v hailortcli >/dev/null && hailortcli fw-control identify 2>/dev/null | grep -a -E "Firmware Version|Device Architecture"
 [ -f /sys/class/thermal/thermal_zone0/temp ] && echo "SoC temperature: $(( $(cat /sys/class/thermal/thermal_zone0/temp) / 1000 )) C"
 free -m | awk 'NR==2 {print "RAM: " $7 " MB available of " $2 " MB"}'
 for f in models/silero/silero_vad.onnx models/piper/en_US-lessac-medium.onnx models/piper/ko_KR-kss-medium.onnx \

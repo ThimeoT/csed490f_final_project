@@ -19,6 +19,11 @@ if [ "$(cat .venv/.extras 2>/dev/null)" != "$EXTRAS" ]; then
   # aarch64 wheels for every dependency on a 64-bit Pi 5
   export PIP_CONFIG_FILE=/dev/null
   pip install -q --upgrade pip
+  if [[ ",$EXTRAS," == *",s0,"* ]]; then
+    # CPU build of torch, as in Lab 6: the PyPI build for Linux ARM pulls ~4.5 GB of NVIDIA CUDA libraries
+    # (nvidia-*, triton) that are useless on the Pi. Installed first, so the extras below find it satisfied.
+    pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+  fi
   pip install -q -e ".[${EXTRAS}]"
   echo "$EXTRAS" > .venv/.extras
 fi
