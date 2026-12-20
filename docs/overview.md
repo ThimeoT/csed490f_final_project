@@ -161,15 +161,28 @@ Safety nets: a billing reminder at the end of every cloud run, and the instance 
 | Benchmark, analysis, quality metrics, profiling, perceived latency | written and tested on the laptop with 6 synthetic sentences |
 | Router, cloud client, routing reasons, fallback to the Pi | tested on the laptop with a fake cloud server |
 | Asynchronous pipeline | tested through the laptop cloud test only |
-| Edge server + browser page, `run.sh` | written, server starts; never used with a real microphone |
-| Cloud server, `cloud.py up/down`, SSH tunnel, idle auto-stop | written; never run on a real Vast.ai instance |
+| Edge server + browser page, `run.sh`, spoken-language selector | used live on the Pi with a real microphone (S1, S2, S3) |
+| Cloud server, `cloud.py up` (manual mode `--host/--port` for a team instance), SSH tunnel, idle auto-stop | run on two Vast.ai RTX 4090 instances; NLLB-3.3B computed in `int8_float16` (plain float16 produced empty translations) |
 | `download_fleurs.py` | run on the Pi: 50 EN + 50 KO sentences |
 | Raspberry Pi install (`run.sh`, CPU build of torch, HailoRT 4.20), live demo through the SSH tunnel | done |
 | Test tour (`scripts/dry_run.sh`): tests, smoke test, S0, S1, S1 back-to-back, S1 beam 5 on 2+2 FLEURS sentences | done on the Pi |
 | Hailo backend (S2) | runs on the Pi with Hailo's `base-whisper-encoder-5s_h8l.hef` (`setup_models.py hailo`); short benchmark done |
-| Cloud tier (S3) | never run on a real Vast.ai instance |
+| Final tour (50 FLEURS sentences, 25 EN + 25 KO) | done on the Pi: S0-S3 isolated and back-to-back, S1 ablations, cold start, profiling; S3 on two networks (`results/`) |
 
-Test tour on the Pi (2 EN + 2 KO FLEURS sentences of 6–13 s, isolated sentences, p50; to be redone on 100):
+Final tour on the Pi (50 FLEURS sentences, 70 segments, isolated sentences, medians; `results/final_summary.csv`,
+`results/s3_wifi_compare.csv`). "S3 slow" = Pi behind the laptop's Wi-Fi share (~100 KB/s up, 400 ms RTT),
+"S3 fast" = Pi directly on a faster Wi-Fi (1-8 MB/s up, 31 ms RTT), same code:
+
+| | S0 | S1 | S2 | S3 slow | S3 fast |
+|---|---|---|---|---|---|
+| end of speech → caption | 38.3 s | 7.3 s | 5.9 s | 6.5 s | **1.1 s** |
+| p95 | 69.2 s | 12.2 s | 11.8 s | 20.9 s | 6.0 s |
+| sent to the cloud | | | | 36 % | 57 % |
+| peak RAM | 5.4 GB | 2.5 GB | 2.6 GB | 2.6 GB | 2.6 GB |
+| WER EN / CER KO | 10.7 / 12.5 % | 10.6 / 15.6 % | 22.4 / 28.9 % | 18.8 / 18.1 % | 10.7 / 9.4 % |
+| BLEU EN→KO / KO→EN | 35.9 / 18.9 | 34.7 / 15.9 | 30.0 / 13.8 | 31.9 / 18.7 | 33.7 / 23.1 |
+
+Earlier test tour on the Pi (2 EN + 2 KO FLEURS sentences of 6–13 s, isolated sentences, p50):
 
 | | S0 | S1 | S2 |
 |---|---|---|---|

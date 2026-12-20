@@ -1,0 +1,92 @@
+{
+  "config": {
+    "name": "s3_hybrid",
+    "source_lang": "auto",
+    "vad": {
+      "backend": "silero",
+      "model": "models/silero/silero_vad.onnx",
+      "threshold": 0.5,
+      "min_silence_ms": 500,
+      "speech_pad_ms": 100,
+      "max_utterance_s": 20
+    },
+    "asr": {
+      "backend": "hailo_whisper",
+      "model": "base",
+      "compute_type": "int8",
+      "encoder_hef": "models/hailo/whisper_base_encoder.hef",
+      "beam_size": 1,
+      "chunk_s": 5,
+      "repetition_fallback": 1.5
+    },
+    "mt": {
+      "backend": "ct2_nllb",
+      "model": "models/ct2/nllb-200-distilled-600M-int8",
+      "tokenizer": "facebook/nllb-200-distilled-600M",
+      "compute_type": "int8",
+      "beam_size": 1
+    },
+    "tts": {
+      "backend": "piper",
+      "voices": {
+        "en": "models/piper/en_US-lessac-medium.onnx",
+        "ko": "models/piper/ko_KR-kss-medium.onnx"
+      }
+    },
+    "pipeline": {
+      "mode": "async",
+      "num_threads": 4,
+      "queue_size": 4
+    },
+    "router": {
+      "enabled": true,
+      "rtt_probe_interval_s": 2,
+      "max_local_duration_s": 6.0,
+      "max_queue_depth": 2,
+      "min_avg_logprob": -0.8,
+      "max_rtt_ms": 800
+    },
+    "cloud": {
+      "ssh_host": "175.121.93.64",
+      "ssh_port": 55515,
+      "ssh_user": "root",
+      "ssh_key": "",
+      "local_port": 8001,
+      "remote_port": 8001,
+      "timeout_s": 10
+    }
+  },
+  "args": {
+    "config": "configs/s3_hybrid.yaml",
+    "manifest": "/home/lab6/csed490f_final_project/data/fleurs/manifest.jsonl",
+    "lang": "both",
+    "limit": 25,
+    "pace": "realtime",
+    "gap": 1.0,
+    "back_to_back": false,
+    "oracle_vad": false,
+    "no_warmup": false,
+    "profile": false,
+    "min_silence_ms": null,
+    "set": [],
+    "tag": "wifi"
+  },
+  "n_items": 50,
+  "wall_s": 712.0953222219996,
+  "peak_rss_mb": 2578.109375,
+  "cpu_mean_pct": 24.6144578313253,
+  "temp_start_c": 50.7,
+  "temp_max_c": 57.85,
+  "load_s": {
+    "asr": 4.323427375000392,
+    "mt": 3.697362423999948,
+    "tts": 2.371592716000123,
+    "total": 10.392382515000463
+  },
+  "routing": {
+    "edge": 30,
+    "long_utterance": 34,
+    "edge_backlog": 0,
+    "low_asr_confidence": 6
+  }
+}

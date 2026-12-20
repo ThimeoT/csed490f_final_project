@@ -1,0 +1,66 @@
+{
+  "config": {
+    "name": "s0_baseline",
+    "source_lang": "auto",
+    "vad": {
+      "backend": "silero",
+      "model": "models/silero/silero_vad.onnx",
+      "threshold": 0.5,
+      "min_silence_ms": 500,
+      "speech_pad_ms": 100,
+      "max_utterance_s": 20
+    },
+    "asr": {
+      "backend": "hf_whisper",
+      "model": "openai/whisper-base",
+      "beam_size": 5
+    },
+    "mt": {
+      "backend": "hf_nllb",
+      "model": "facebook/nllb-200-distilled-600M",
+      "beam_size": 5
+    },
+    "tts": {
+      "backend": "piper",
+      "voices": {
+        "en": "models/piper/en_US-lessac-medium.onnx",
+        "ko": "models/piper/ko_KR-kss-medium.onnx"
+      }
+    },
+    "pipeline": {
+      "mode": "sequential",
+      "num_threads": 4
+    },
+    "router": {
+      "enabled": false
+    },
+    "cloud": {}
+  },
+  "args": {
+    "config": "configs/s0_baseline.yaml",
+    "manifest": "/home/lab6/csed490f_final_project/data/fleurs/manifest.jsonl",
+    "lang": "both",
+    "limit": 25,
+    "pace": "realtime",
+    "gap": 1.0,
+    "back_to_back": false,
+    "oracle_vad": false,
+    "no_warmup": false,
+    "profile": false,
+    "min_silence_ms": null,
+    "set": [],
+    "tag": "final"
+  },
+  "n_items": 50,
+  "wall_s": 2759.982673218,
+  "peak_rss_mb": 5400.421875,
+  "cpu_mean_pct": 77.88243866445306,
+  "temp_start_c": 54.0,
+  "temp_max_c": 65.0,
+  "load_s": {
+    "asr": 6.001700966000044,
+    "mt": 53.785013167000216,
+    "tts": 2.3682422950000728,
+    "total": 62.15495642800033
+  }
+}

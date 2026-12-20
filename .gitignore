@@ -230,3 +230,8 @@ results/**/raw/
 *.wav
 *.onnx
 *.hef
+
+# results: keep records and summaries, not the raw ONNX Runtime traces (15-22 MB each, summarized in ort_ops.json)
+results/**/ort_piper_*.json
+# live demo sessions
+results/*/live/
