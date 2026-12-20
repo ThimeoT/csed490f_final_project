@@ -15,6 +15,9 @@ fi
 source .venv/bin/activate
 if [ "$(cat .venv/.extras 2>/dev/null)" != "$EXTRAS" ]; then
   echo "[run.sh] installing the project with extras [$EXTRAS] (first time: several minutes) ..."
+  # As in Lab 6: skip piwheels (Raspberry Pi OS's default extra index, slow / unstable); PyPI already has
+  # aarch64 wheels for every dependency on a 64-bit Pi 5
+  export PIP_CONFIG_FILE=/dev/null
   pip install -q --upgrade pip
   pip install -q -e ".[${EXTRAS}]"
   echo "$EXTRAS" > .venv/.extras

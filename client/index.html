@@ -10,7 +10,9 @@
     .turn { border-bottom: 1px solid #ddd; padding: .6rem 0; }
     .src { color: #555; }
     .tgt { font-size: 1.25rem; margin-top: .2rem; }
-    .tag { font-size: .75rem; color: #888; }
+    .tag { font-size: .8rem; color: #555; margin-top: .2rem; }
+    .stages { font-size: .75rem; color: #999; font-family: ui-monospace, monospace; }
+    #config { margin-left: .8rem; font-size: .8rem; color: #888; }
     .badge { margin-left: .8rem; padding: .15rem .5rem; border-radius: .6rem; font-size: .8rem; background: #eee; }
     .badge.on { background: #d7f5dd; color: #145a24; }
     .badge.off { background: #fde2e1; color: #8a1c17; }
@@ -23,6 +25,7 @@
     <label><input type="checkbox" id="speak" checked> play audio</label>
     <span id="status">idle</span>
     <span id="cloud" class="badge" hidden>cloud: ?</span>
+    <span id="config"></span>
   </p>
   <div id="log"></div>
   <script src="/static/app.js"></script>

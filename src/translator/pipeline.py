@@ -26,6 +26,23 @@ Emit = Callable[[dict, "bytes | None"], None]
 now = time.perf_counter
 
 
+def timings(rec: UtteranceRecord) -> dict[str, int]:
+    """Per-utterance latencies in ms for the live display (browser + server log); the benchmark computes the
+    same quantities from the records (bench/analyze.py). Only the values already known are included."""
+    ms = lambda a, b: round((b - a) * 1000) if a and b else None  # noqa: E731
+    t = {"caption_ms": ms(rec.t_vad_end, rec.t_mt_end), "audio_ms": ms(rec.t_vad_end, rec.t_first_audio),
+         "queue_ms": ms(rec.t_vad_end, rec.t_asr_start)}
+    if rec.route == "cloud":
+        t["cloud_ms"] = ms(rec.t_asr_start, rec.t_mt_end)
+    else:
+        t["asr_ms"] = ms(rec.t_asr_start, rec.t_asr_end)
+        if rec.asr_encoder_s is not None:
+            t["enc_ms"], t["dec_ms"] = round(rec.asr_encoder_s * 1000), round(rec.asr_decoder_s * 1000)
+        t["mt_ms"] = ms(rec.t_asr_end, rec.t_mt_end)
+    t["tts_ms"] = ms(rec.t_tts_start, rec.t_tts_end)
+    return {k: v for k, v in t.items() if v is not None}
+
+
 class Pipeline:
     def __init__(self, cfg: dict, emit: Emit, on_record: Callable[[UtteranceRecord], None] | None = None,
                  profile: bool = False):
@@ -124,7 +141,8 @@ class Pipeline:
 
     def _caption(self, rec: UtteranceRecord) -> UtteranceRecord:
         self.emit({"type": "caption", "uid": rec.uid, "src_lang": rec.src_lang, "tgt_lang": rec.tgt_lang,
-                   "src_text": rec.asr_text, "tgt_text": rec.mt_text, "route": rec.route, "reason": rec.route_reason}, None)
+                   "src_text": rec.asr_text, "tgt_text": rec.mt_text, "route": rec.route, "reason": rec.route_reason,
+                   "config": self.cfg["name"], "timing": timings(rec)}, None)
         return rec
 
     def step_tts(self, rec: UtteranceRecord) -> UtteranceRecord:
@@ -134,7 +152,13 @@ class Pipeline:
                 rec.t_first_audio = now()
             self.emit({"type": "audio", "uid": rec.uid, "sample_rate": chunk.sample_rate}, chunk.pcm16)
         rec.t_tts_end = now()
-        self.emit({"type": "done", "uid": rec.uid}, None)
+        t = timings(rec)
+        self.emit({"type": "done", "uid": rec.uid, "timing": t}, None)
+        log.info("%s [%s->%s, %s, %.1f s of speech] caption %s ms | audio %s ms | %s\n    %s\n    %s",
+                 rec.uid, rec.src_lang, rec.tgt_lang, rec.route if not rec.route_reason
+                 else f"cloud: {rec.route_reason}", rec.duration_s, t.get("caption_ms"), t.get("audio_ms"),
+                 "  ".join(f"{k[:-3]} {v}" for k, v in t.items() if k not in ("caption_ms", "audio_ms")),
+                 rec.asr_text, rec.mt_text)
         self.on_record(rec)
         return rec
 
