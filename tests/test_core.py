@@ -123,3 +123,15 @@ def test_silero_vad_cuts_speech_and_reports_its_compute_time():
     utts = vad.feed(np.concatenate([np.zeros(8_000, np.float32), speech])) + vad.flush()
     assert len(utts) == 1
     assert utts[0].vad_frames > 0 and utts[0].vad_s > 0
+
+
+def test_hailo_split_points_cut_at_silence():
+    from translator.stages.asr_hailo import split_points
+    sr, win = 16_000, 80_000                               # 5 s windows
+    audio = np.random.default_rng(0).normal(0, 0.3, 12 * sr).astype(np.float32)
+    audio[int(4.2 * sr):int(4.4 * sr)] = 0                 # a pause just before the 5 s boundary
+    pts = split_points(audio, win)
+    assert pts[0] == 0 and pts[-1] == len(audio)
+    assert int(4.2 * sr) <= pts[1] <= int(4.4 * sr)        # first cut inside the pause
+    assert all(b - a <= win for a, b in zip(pts[:-1], pts[1:]))
+    assert split_points(audio[:3 * sr], win) == [0, 3 * sr]

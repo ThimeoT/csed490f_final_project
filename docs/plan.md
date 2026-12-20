@@ -6,7 +6,7 @@
 | **P1** Feasibility on the Pi | install deps on Pi OS 64-bit; Piper EN+KO latency; faster-whisper base INT8; NLLB-600M CT2 RAM; Hailo Whisper example (HEF, input size); SSH tunnel to Vast.ai | each backend runs on the Pi, numbers noted in `docs/feasibility.md` |
 | **P2** Baseline S0 (C1) | HF Whisper-base + NLLB-600M FP32, beam 5, Piper; FLEURS set; bench + analyze | first full table for C1 |
 | **P3** S1 INT8 + ablations | faster-whisper / CT2 INT8, greedy; one-change-at-a-time runs (`run_bench.py --set`) | ablation table (beam, precision, runtime, VAD `min_silence_ms` 300/500/800) |
-| **P4** S2 NPU + async (C2) | `asr_hailo.py` (encoder HEF + CPU KV-cached decoder, code written), confirm HEF shape, async pipeline | C2 table, encoder vs decoder timings, CPU load / temperature vs S1 |
+| **P4** S2 NPU + async (C2) | `asr_hailo.py` (encoder HEF + CPU KV-cached decoder; runs on the Pi with `base-whisper-encoder-5s_h8l.hef`, 5 s windows), async pipeline | C2 table, encoder vs decoder timings, CPU load / temperature vs S1 |
 | **P5** S3 hybrid (C3) | `cloud/cloud_server.py` on the 4090 (`scripts/cloud.py up`), automatic tunnel, router thresholds tuned on a held-out subset | C3 table, offload ratio, network overhead |
 | **P6** Evaluation + report | final runs C1/C2/C3 (same set, same hardware), back-to-back throughput runs, plots, demo | report + slides |
 | S4 (optional) | chunk-level streaming ASR / MT | only if time remains |

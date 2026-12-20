@@ -11,9 +11,12 @@ The decoder is the one of S1 (faster-whisper / CTranslate2, `whisper_ct2.py`), f
 output: only the encoder changes between S1 and S2. CTranslate2 accepts the shorter encoder output of a
 fixed-size Hailo encoder (chunk_s = 10 s -> 500 frames instead of 1500; checked on the laptop).
 
-To confirm in P1 with the real HEF (hailo-ai/hailo-apps "speech_recognition" ships tiny/base encoders
-for Hailo-8L): its input length (`chunk_s`) and layout. `_to_hef_layout` handles the two usual layouts,
-[n_mels, frames] and its transpose (with or without a singleton axis); the shapes are printed at load time.
+HEFs: hailo-ai/hailo-apps, resources_config.yaml, app "whisper_h8", arch hailo8l (parsed by HailoRT 4.20):
+    base-whisper-encoder-5s_h8l.hef        input [1, 500, 80] (5 s)   output [1, 250, 512]   -> chunk_s: 5
+    tiny-whisper-encoder-10s_15dB_h8l.hef  input [1, 1000, 80] (10 s) output [1, 500, 384]   -> chunk_s: 10
+Preprocessing as in hailo-apps speech_recognition (audio_utils.py): each window is padded with silence to
+chunk_s BEFORE the log-mel (so the padding is real Whisper silence, not zeros in the log-mel domain), and the
+utterance is peak-normalised (quantized encoder: quiet input is taken for silence).
 """
 from __future__ import annotations
 
@@ -53,12 +56,28 @@ class HailoEncoder:
     def __call__(self, x: np.ndarray) -> np.ndarray:
         """x: input already in the HEF input shape (without batch dim)."""
         with self._InferVStreams(self.network_group, self.in_params, self.out_params) as pipe:
-            out = pipe.infer({self.input_info.name: np.expand_dims(x, 0).astype(np.float32)})
+            out = pipe.infer({self.input_info.name: np.ascontiguousarray(np.expand_dims(x, 0), dtype=np.float32)})
         return out[self.output_info.name]
 
     def close(self) -> None:
         self._activation.__exit__(None, None, None)
         self.target.release()
+
+
+def split_points(audio: np.ndarray, win: int, search: int = 24_000, frame: int = 320) -> list[int]:
+    """Window boundaries for an utterance longer than the encoder input: instead of cutting every `win`
+    samples (mid-word), each cut is placed at the quietest 20 ms frame of the last `search` samples
+    (1.5 s) of the window. Returns [0, cut_1, ..., len(audio)]; every piece is <= win samples."""
+    points, start = [0], 0
+    while len(audio) - start > win:
+        lo = start + win - search
+        seg = audio[lo:start + win]
+        n = len(seg) // frame
+        energy = (seg[:n * frame].reshape(n, frame) ** 2).mean(axis=1)
+        start = lo + int(np.argmin(energy)) * frame + frame // 2
+        points.append(start)
+    points.append(len(audio))
+    return points
 
 
 def _to_hef_layout(mel: np.ndarray, shape: tuple[int, ...]) -> np.ndarray:
@@ -81,24 +100,38 @@ class HailoWhisperASR(ASR):
         from faster_whisper import WhisperModel
 
         self.encoder = HailoEncoder(cfg["encoder_hef"])
-        self.n_frames = int(cfg.get("chunk_s", 10) * 100)   # 100 log-mel frames per second
+        self.n_frames = int(cfg.get("chunk_s", 5) * 100)    # 100 log-mel frames per second
+        self.peak = cfg.get("normalize_peak", 0.9)          # None: no normalisation
         # CPU side: same faster-whisper model as S1 (log-mel front-end, tokenizer, INT8 decoder)
         self.model = WhisperModel(cfg["model"], device="cpu", compute_type=cfg.get("compute_type", "int8"),
                                   cpu_threads=num_threads)
-        self.decoder = CT2WhisperDecoder(self.model, cfg.get("beam_size", 1))
+        self.decoder = CT2WhisperDecoder(self.model, cfg.get("beam_size", 1),
+                                         repetition_fallback=cfg.get("repetition_fallback", 1.5))
 
     def transcribe(self, audio: np.ndarray, lang: str | None = None) -> ASRResult:
-        """Utterances longer than chunk_s (VAD allows up to max_utterance_s) are cut into chunk_s windows,
-        each encoded on the NPU and decoded on the CPU; the language of the first window is kept."""
+        """Utterances longer than chunk_s (VAD allows up to max_utterance_s) are cut into windows of at most
+        chunk_s, at the quietest point near each boundary; each window is encoded on the NPU and decoded on
+        the CPU with the previous window's text as context. The language of the first window is kept."""
         win = self.n_frames * 160                          # samples per window (hop of 160 samples)
         texts, lps, n_tok, enc_s, dec_s = [], [], 0, 0.0, 0.0
-        for start in range(0, max(len(audio), 1), win):
+        peak = float(np.max(np.abs(audio))) if len(audio) else 0.0
+        if self.peak and peak > 1e-6:
+            audio = audio * (self.peak / peak)
+        pts = split_points(audio, win) if len(audio) else [0, 0]
+        rms = float(np.sqrt(np.mean(audio ** 2))) if len(audio) else 0.0
+        for start, stop in zip(pts[:-1], pts[1:]):
+            piece = audio[start:stop]
+            # a trailing window that is (almost) only silence makes Whisper hallucinate ("Thank you."): skip it
+            if texts and (stop - start < 4_800 or np.sqrt(np.mean(piece ** 2)) < 0.15 * rms):
+                continue
             t0 = time.perf_counter()
-            mel = log_mel(self.model, audio[start:start + win], self.n_frames)
+            chunk = piece
+            chunk = np.pad(chunk, (0, win - len(chunk))).astype(np.float32)   # pad with silence to chunk_s
+            mel = log_mel(self.model, chunk, self.n_frames)
             enc = self.encoder(_to_hef_layout(mel, self.encoder.input_shape))
             enc = enc.reshape(1, -1, enc.shape[-1])        # -> [1, frames, d_model] for CTranslate2
             t1 = time.perf_counter()
-            text, lang, lp, n = self.decoder(enc, lang, min(len(audio) - start, win) / 16_000)
+            text, lang, lp, n = self.decoder(enc, lang, (stop - start) / 16_000, " ".join(texts))
             dec_s += time.perf_counter() - t1
             enc_s += t1 - t0
             texts.append(text)

@@ -17,7 +17,8 @@ asr:
   compute_type: int8         # CPU decoder in INT8, as in S1
   encoder_hef: models/hailo/whisper_base_encoder.hef   # encoder compiled for Hailo-8L
   beam_size: 1
-  chunk_s: 10                # fixed input length of the Hailo encoder (to confirm in P1)
+  chunk_s: 5                 # base-whisper-encoder-5s_h8l.hef: input [1, 500, 80] = 5 s (hailo-apps)
+  repetition_fallback: 1.5    # re-decode a looping 5 s window with this repetition penalty (hailo-apps: 1.5)
 
 mt:
   backend: ct2_nllb

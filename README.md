@@ -52,7 +52,8 @@ docs/plan.md         action plan
 ## Setup
 On the Pi (Raspberry Pi OS 64-bit, as in Labs 6-7). HailoRT 4.20 (`hailort`, `python3-hailort`, `hailofw`,
 `hailo-dkms`) is already installed and held from Lab 6: do **not** `apt install hailo-all`, which pulls another
-version. Check it with `hailortcli fw-control identify` (expect HAILO8L, 4.20.0).
+version. Check it with `hailortcli fw-control identify` (expect HAILO8L, 4.20.0). Whisper encoder for the Hailo-8L
+(S2): `python scripts/setup_models.py hailo` (Hailo's `base-whisper-encoder-5s_h8l.hef`, 5 s input).
 ```bash
 ./run.sh                                      # creates .venv (--system-site-packages, numpy<2), installs, starts the server
 ```

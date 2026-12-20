@@ -163,13 +163,29 @@ Safety nets: a billing reminder at the end of every cloud run, and the instance 
 | Asynchronous pipeline | tested through the laptop cloud test only |
 | Edge server + browser page, `run.sh` | written, server starts; never used with a real microphone |
 | Cloud server, `cloud.py up/down`, SSH tunnel, idle auto-stop | written; never run on a real Vast.ai instance |
-| `download_fleurs.py` | written; never run (layout of the FLEURS files to confirm) |
-| Hailo backend (S2) | written: log-mel input, Hailo encoder (Lab 6 API), CTranslate2 decoder on the processor (shared with S1; checked on the laptop with a 10 s encoder output). **Never run on the Hailo**: HEF file, its input shape and `chunk_s` to confirm |
-| Anything on the Raspberry Pi | **not done yet** |
+| `download_fleurs.py` | run on the Pi: 50 EN + 50 KO sentences |
+| Raspberry Pi install (`run.sh`, CPU build of torch, HailoRT 4.20), live demo through the SSH tunnel | done |
+| Test tour (`scripts/dry_run.sh`): tests, smoke test, S0, S1, S1 back-to-back, S1 beam 5 on 2+2 FLEURS sentences | done on the Pi |
+| Hailo backend (S2) | runs on the Pi with Hailo's `base-whisper-encoder-5s_h8l.hef` (`setup_models.py hailo`); short benchmark done |
+| Cloud tier (S3) | never run on a real Vast.ai instance |
 
-Laptop indications only (not representative of the Pi): first audio about 8.7 seconds after the end of a
-sentence with S0, about 2.5 seconds with S1. Estimates for the Pi: C1 about 12–20 s, S1 about 3–5 s,
-C2 about 2.5–4.5 s, C3 about 1.5–2.5 s for sentences sent to the cloud tier.
+Test tour on the Pi (2 EN + 2 KO FLEURS sentences of 6–13 s, isolated sentences, p50; to be redone on 100):
+
+| | S0 | S1 | S2 |
+|---|---|---|---|
+| end of speech → caption | 39.7 s | 8.0 s | 5.8 s |
+| ASR encoder / decoder | 1.41 / 7.25 s | 1.25 / 1.16 s | **0.13** / 0.77 s |
+| translation | 30.9 s | 5.5 s | 4.9 s |
+| peak RAM | 5.0 GB | 2.2 GB | 2.3 GB |
+| WER EN / CER KO | 2.4 % / 1.3 % | 2.4 % / 1.3 % | 7.3 % / 10 % |
+
+S2 notes. The Hailo encoder is ~10x faster than the CPU encoder, and the CPU decoder is also faster (its
+cross-attention reads 250 frames per 5 s window instead of 1500 for 30 s). The price is accuracy: the HEF has
+a fixed 5 s input, so longer sentences are cut into windows (at the quietest point near each boundary, with
+the previous window's text as decoder context, a re-decode with repetition penalty 1.5 when a window loops,
+and silent trailing windows skipped). A diagnostic with the CPU encoder on the same 5 s windows shows that the
+windowing alone causes the word cuts, and the INT8 quantization of the encoder adds repetition loops.
+Translation (NLLB-600M) is now the bottleneck (~70-85 % of the latency).
 
 ## 8. Remaining steps
 
@@ -186,10 +202,8 @@ C2 about 2.5–4.5 s, C3 about 1.5–2.5 s for sentences sent to the cloud tier.
 3. **Baseline C1** (phase P2): full benchmark of `s0_baseline.yaml` on the Pi.
 4. **S1 and ablations** (phase P3): `s1_int8.yaml`, then one change at a time with `--set` (beam 5,
    32-bit floats), `--min-silence-ms 300/500/800`, cold start; choose the silence value kept for all conditions.
-5. **Hailo backend** (phase P4): put the encoder `.hef` in `models/hailo/`, check the input shape printed at
-   start-up against `chunk_s` (the code handles [mels, frames] and [frames, mels] layouts), compare the
-   transcriptions with S1 on a few sentences; run `s2_npu.yaml` (condition C2), including continuous
-   speech (`--back-to-back --gap 0.3`).
+5. **Hailo backend** (phase P4): done on a short run (`python scripts/setup_models.py hailo`); full
+   `s2_npu.yaml` run (condition C2), including continuous speech (`--back-to-back --gap 0.3`).
 6. **Cloud tier** (phase P5): first real `cloud.py up` (check CUDA libraries, NLLB-3.3B conversion, idle
    auto-stop with `CONTAINER_ID` / `CONTAINER_API_KEY`), then `s3_hybrid.yaml` (condition C3); tune the router
    thresholds on a held-out part of the sentences; always finish with `cloud.py down`.
