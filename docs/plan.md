@@ -15,8 +15,9 @@
 - Same 50 EN + 50 KO FLEURS test sentences (parallel ids → references for both ASR and MT).
 - Warm-up before each run; fan/cooler on. CPU load and SoC temperature are sampled by `run_bench.py`
   (`cpu_mean_pct`, `temp_start_c`, `temp_max_c`): start each run from a similar temperature.
-- Two scenarios: `--gap 1.0` (latency, isolated turns) and `--gap 0.3` (back-to-back, throughput).
-  With `--gap` < `min_silence_ms`, consecutive sentences can be merged into one VAD segment unless the
+- Two scenarios: isolated sentences (default: the next one is fed once the previous one is processed, so the
+  latency contains no queueing, even for S0 whose RTF is > 1) and `--back-to-back --gap 0.3` (continuous
+  speech: utterances / minute, queueing, async overlap). With `--gap` < `min_silence_ms`, consecutive sentences can be merged into one VAD segment unless the
   FLEURS file has enough trailing silence (check `segments_per_sentence` and the warnings).
 - Latency clock starts at the VAD end-of-speech trigger; `--oracle-vad` isolates VAD errors if needed.
 - Perceived latency (`--pace realtime`) starts at the real end of speech and adds the VAD silence wait:

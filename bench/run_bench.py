@@ -1,8 +1,15 @@
 """Reproducible benchmark: replay FLEURS utterances through VAD -> pipeline, exactly like the live server
 (same queues, same workers), but from WAV files instead of the microphone.
 
-    python bench/run_bench.py configs/s1_int8.yaml --pace realtime --gap 1.0
-    python bench/run_bench.py configs/s2_npu.yaml --gap 0.3        # back-to-back speech (throughput)
+    python bench/run_bench.py configs/s1_int8.yaml                                # latency, isolated sentences
+    python bench/run_bench.py configs/s2_npu.yaml --back-to-back --gap 0.3        # continuous speech (throughput)
+
+Two scenarios, as in Table 2 of the proposal:
+  default         : ISOLATED sentences: the next sentence is fed only once the previous one is fully processed,
+                    so caption_ms / audio_ms are the processing latency of one sentence (no queueing). Without
+                    this, a condition slower than real time (RTF > 1, e.g. S0) would mostly measure the queue.
+  --back-to-back  : sentences follow each other with only --gap seconds of silence, whatever the backlog:
+                    sustained utterances / minute, queueing, overlap of the async pipeline (S2).
 
 --pace realtime : audio is fed at 1x speed (32 ms frames), as a microphone would.
 --pace fast     : no waiting between frames (stress test).
@@ -175,6 +182,8 @@ async def run(pipe: Pipeline, cfg: dict, items: list[dict], args, mon: ResourceM
                 await asyncio.sleep(len(audio) / SR)
             t = time.perf_counter()
             await submit(Utterance(it["uid"], audio, t, {**meta, "t_speech_end": t - (len(audio) - end) / SR}))
+            if not args.back_to_back:
+                await join()
             continue
         stream = np.concatenate([audio, gap])
         n_seg, t_speech_end = 0, None
@@ -188,8 +197,9 @@ async def run(pipe: Pipeline, cfg: dict, items: list[dict], args, mon: ResourceM
                 await submit(utt)
             if args.pace == "realtime":
                 await asyncio.sleep(max(0.0, FRAME / SR - (time.perf_counter() - t0)))
-        if k == len(items) - 1:
-            # end of the stream: close the last utterance even if the gap was shorter than min_silence_ms
+        if k == len(items) - 1 or not args.back_to_back:
+            # end of the stream (or of an isolated sentence): close the last utterance even if the gap was
+            # shorter than min_silence_ms
             for utt in vad.flush():
                 utt.uid, utt.meta = f"{it['uid']}#{n_seg}", {**meta, "t_speech_end": t_speech_end}
                 n_seg += 1
@@ -198,6 +208,8 @@ async def run(pipe: Pipeline, cfg: dict, items: list[dict], args, mon: ResourceM
             print(f"warning: VAD produced no utterance for {it['uid']} (merged with the next sentence "
                   f"if --gap < min_silence_ms)")
         print(f"[{k + 1}/{len(items)}] fed {it['uid']} ({len(audio) / SR:.1f}s, {n_seg} segment(s))")
+        if not args.back_to_back:
+            await join()                                      # isolated sentences: wait until processed
     await join()
     wall = time.perf_counter() - t_start
     mon.measuring = False
@@ -216,7 +228,9 @@ def main() -> None:
     ap.add_argument("--limit", type=int, default=0,
                     help="keep the first N utterances of EACH language (quick test runs)")
     ap.add_argument("--pace", choices=["realtime", "fast"], default="realtime")
-    ap.add_argument("--gap", type=float, default=1.0)
+    ap.add_argument("--gap", type=float, default=1.0, help="seconds of silence after each sentence")
+    ap.add_argument("--back-to-back", action="store_true",
+                    help="feed sentences continuously (throughput); default: isolated sentences (latency)")
     ap.add_argument("--oracle-vad", action="store_true")
     ap.add_argument("--no-warmup", action="store_true", help="measure the cold start")
     ap.add_argument("--profile", action="store_true", help="ONNX Runtime profiling of the TTS")

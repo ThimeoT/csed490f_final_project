@@ -89,6 +89,8 @@ def summarize(run: Path) -> dict:
         "asr_decoder_ms": df.get("asr_decoder_s", pd.Series(dtype=float)) * ms,
     }
     row = {"config": info["config"]["name"], "run": run.name, "n": len(df),
+           # isolated: latency without queueing; back-to-back: throughput (utt_per_min) under continuous speech
+           "mode": "back-to-back" if info["args"].get("back_to_back") else "isolated",
            "min_silence_ms": info["config"]["vad"].get("min_silence_ms")}
     for k, s in lat.items():
         stats(row, k, s)

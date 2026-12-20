@@ -115,8 +115,9 @@ as the live server. `bench/analyze.py` reports (latencies in milliseconds: mean,
 | `offload_ratio`, `offload_<reason>` | share of sentences sent to the cloud tier, and why |
 | ONNX Runtime operator breakdown (`--profile`) | time per operator of the speech synthesis model (Lab 6 method) |
 
-Useful options: `--pace realtime|fast`, `--gap` (silence between sentences: 1.0 for isolated sentences,
-0.3 for continuous speech), `--no-warmup` (cold start), `--min-silence-ms` (ablation 300 / 500 / 800),
+Two scenarios: by default each sentence is fed only once the previous one is processed (latency without
+queueing); `--back-to-back --gap 0.3` feeds them continuously (throughput, async overlap).
+Useful options: `--pace realtime|fast`, `--gap` (silence after each sentence), `--no-warmup` (cold start), `--min-silence-ms` (ablation 300 / 500 / 800),
 `--oracle-vad` (skip voice activity detection), `--set KEY=VALUE` (change one config field, for the S1
 ablations, e.g. `--set asr.beam_size=5`), `--tag` (name of the run folder).
 
@@ -188,7 +189,7 @@ C2 about 2.5–4.5 s, C3 about 1.5–2.5 s for sentences sent to the cloud tier.
 5. **Hailo backend** (phase P4): put the encoder `.hef` in `models/hailo/`, check the input shape printed at
    start-up against `chunk_s` (the code handles [mels, frames] and [frames, mels] layouts), compare the
    transcriptions with S1 on a few sentences; run `s2_npu.yaml` (condition C2), including continuous
-   speech (`--gap 0.3`).
+   speech (`--back-to-back --gap 0.3`).
 6. **Cloud tier** (phase P5): first real `cloud.py up` (check CUDA libraries, NLLB-3.3B conversion, idle
    auto-stop with `CONTAINER_ID` / `CONTAINER_API_KEY`), then `s3_hybrid.yaml` (condition C3); tune the router
    thresholds on a held-out part of the sentences; always finish with `cloud.py down`.

@@ -75,8 +75,8 @@ pytest && python scripts/smoke_e2e.py configs/s1_int8.yaml
 ./run.sh configs/s2_npu.yaml
 
 # benchmark + comparison
-python bench/run_bench.py configs/s0_baseline.yaml                 # latency, isolated turns
-python bench/run_bench.py configs/s2_npu.yaml --gap 0.3            # back-to-back speech (throughput)
+python bench/run_bench.py configs/s0_baseline.yaml                 # latency: isolated sentences (no queueing)
+python bench/run_bench.py configs/s2_npu.yaml --back-to-back --gap 0.3   # continuous speech (throughput)
 python bench/run_bench.py configs/s1_int8.yaml --no-warmup --tag cold   # cold start
 python bench/run_bench.py configs/s1_int8.yaml --profile --tag prof     # ORT per-operator breakdown (TTS)
 for ms in 300 500 800; do python bench/run_bench.py configs/s1_int8.yaml --min-silence-ms $ms; done   # VAD ablation

@@ -60,7 +60,7 @@ python scripts/smoke_e2e.py configs/s1_int8.yaml 2>&1 | grep -v -i warning
 step "3. Short benchmarks"
 bench s0_baseline configs/s0_baseline.yaml
 bench s1_int8 configs/s1_int8.yaml
-bench s1_gap03 configs/s1_int8.yaml --gap 0.3
+bench s1_b2b configs/s1_int8.yaml --back-to-back --gap 0.3
 bench s1_beam5 configs/s1_int8.yaml --set asr.beam_size=5 --set mt.beam_size=5
 if [ -f models/hailo/whisper_base_encoder.hef ]; then
   bench s2_npu configs/s2_npu.yaml
@@ -77,11 +77,11 @@ fi
 step "4. Analysis of the test runs"
 if [ ${#RUNS[@]} -gt 0 ]; then
   python bench/analyze.py "${RUNS[@]}" --csv results/dry_summary.csv --plot results/dry_latency.png 2>&1 \
-    | grep -v -i warning | grep -E "^(config|run|n |caption_ms_p50|audio_ms_p50|asr_encoder_ms_p50|asr_decoder_ms_p50|mt_ms_p50|tts_ms_p50|rtf|utt_per_min|peak_rss_mb|cpu_mean_pct|temp_max_c|asr_wer_en|asr_cer_ko|bleu_en2ko|bleu_ko2en|offload_ratio) "
+    | grep -v -i warning | grep -E "^(config|run|n |mode |queue_ms_p50|caption_ms_p50|audio_ms_p50|asr_encoder_ms_p50|asr_decoder_ms_p50|mt_ms_p50|tts_ms_p50|rtf|utt_per_min|peak_rss_mb|cpu_mean_pct|temp_max_c|asr_wer_en|asr_cer_ko|bleu_en2ko|bleu_ko2en|offload_ratio) "
 fi
 
 step "Summary"
-for k in tests smoke_s1 s0_baseline s1_int8 s1_gap03 s1_beam5 s2_npu s3_hybrid; do
+for k in tests smoke_s1 s0_baseline s1_int8 s1_b2b s1_beam5 s2_npu s3_hybrid; do
   echo -e "  $(printf '%-12s' "$k") ${STATUS[$k]:-$KO}"
 done
 echo "Test runs: results/*/*-dry*  (delete them before the real tour: rm -rf results/*/*-dry* results/dry_*)"
