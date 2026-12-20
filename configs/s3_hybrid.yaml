@@ -46,7 +46,9 @@ router:
   max_local_duration_s: 6.0    # longer utterances -> cloud (decided before ASR)
   max_queue_depth: 2           # edge backlog -> cloud (decided before ASR)
   min_avg_logprob: -0.8        # low edge ASR confidence -> redo on the cloud (after edge ASR)
-  max_rtt_ms: 300              # never offload if the network is slower than this
+  max_rtt_ms: 800              # never offload if the network is slower than this. Measured Pi -> Vast.ai (Japan)
+                               # through the laptop Wi-Fi share + SSH tunnel: 400-520 ms, while the edge takes
+                               # 5-8 s on a long utterance: offloading still pays off well below 800 ms
 
 cloud:
   ssh_host: ${VAST_HOST}       # empty -> no automatic tunnel (open it yourself, see README)
