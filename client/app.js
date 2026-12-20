@@ -96,6 +96,7 @@ async function start() {
     }
   };
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+  sendLang();
 
   stream = await navigator.mediaDevices.getUserMedia({
     audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
@@ -118,3 +119,9 @@ function stop() {
 }
 
 $('toggle').onclick = () => ($('toggle').textContent === 'Start' ? start().catch((e) => setStatus(e)) : stop());
+
+// spoken language: "auto" (Whisper detects EN or KO) or forced; can be changed while running
+function sendLang() {
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'lang', value: document.getElementById('lang').value }));
+}
+document.getElementById('lang').addEventListener('change', sendLang);

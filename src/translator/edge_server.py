@@ -123,7 +123,18 @@ async def ws_endpoint(ws: WebSocket) -> None:
 
     try:
         while True:
-            data = await ws.receive_bytes()
+            msg = await ws.receive()
+            if msg["type"] == "websocket.disconnect":
+                raise WebSocketDisconnect(msg.get("code", 1000))
+            if msg.get("text"):   # control message from the page: {"type": "lang", "value": "auto"|"en"|"ko"}
+                ctl = json.loads(msg["text"])
+                if ctl.get("type") == "lang" and ctl.get("value") in ("auto", "en", "ko"):
+                    pipe.fixed_lang = None if ctl["value"] == "auto" else ctl["value"]
+                    log.info("spoken language: %s", ctl["value"])
+                continue
+            data = msg.get("bytes")
+            if not data:
+                continue
             for utt in vad.feed(np.frombuffer(data, dtype=np.float32)):
                 if not try_submit(utt):
                     log.warning("queue full, utterance %s dropped", utt.uid)
