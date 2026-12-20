@@ -11,9 +11,13 @@
 --no-warmup     : measure the cold start (first utterance with nothing pre-loaded), as in Lab 6.
 --profile       : ONNX Runtime profiling of the TTS (per-operator breakdown, Lab 6 onnx_bench_profile.py).
 --min-silence-ms: overrides vad.min_silence_ms (ablation: 300 / 500 / 800 ms).
+--set KEY=VALUE : overrides any config field (repeatable), e.g. for the S1 one-change-at-a-time ablations:
+                  --set asr.beam_size=5 --set mt.beam_size=5   (greedy vs beam)
+                  --set asr.compute_type=float32 --set mt.compute_type=float32   (INT8 vs FP32 weights)
 Perceived latency (with --pace realtime): measured from the real end of speech (last sample above an
 energy threshold in the WAV file), i.e. it also includes the VAD's silence wait (min_silence_ms).
-Output: results/<config>/<run>/records.jsonl + run.json (peak RAM, model load time, settings)
+Output: results/<config>/<run>/records.jsonl + run.json (peak RAM, CPU load, SoC temperature,
+        model load time, settings)
         [+ ort_ops.json and the raw ORT traces with --profile].
 """
 from __future__ import annotations
@@ -58,22 +62,61 @@ def speech_end_sample(audio: np.ndarray, frame: int = 320, rel_thr: float = 0.05
     return int((voiced[-1] + 1) * frame) if len(voiced) else len(audio)
 
 
-class PeakRSS:
-    """Samples the resident memory of this process (MB) in a background thread."""
+def soc_temp_c() -> float | None:
+    """SoC temperature on the Raspberry Pi (same value as `vcgencmd measure_temp`); None elsewhere."""
+    try:
+        return int(Path("/sys/class/thermal/thermal_zone0/temp").read_text()) / 1000
+    except (OSError, ValueError):
+        return None
 
-    def __init__(self, interval=0.05):
+
+class ResourceMonitor:
+    """Background sampling: peak resident memory of this process (MB), system CPU load (%) and
+    SoC temperature (degrees C). CPU and temperature show S2's expected lower CPU / thermal load."""
+
+    def __init__(self, interval=0.05, slow_every=10):
         self.peak, self._stop = 0.0, threading.Event()
         self._p = psutil.Process()
-        threading.Thread(target=self._run, args=(interval,), daemon=True).start()
+        self.cpu: list[float] = []
+        self.temp: list[float] = []
+        self.measuring = False   # CPU / temperature are only kept during the measured part (after warm-up)
+        psutil.cpu_percent(None)
+        threading.Thread(target=self._run, args=(interval, slow_every), daemon=True).start()
 
-    def _run(self, interval):
+    def _run(self, interval, slow_every):
+        k = 0
         while not self._stop.is_set():
             self.peak = max(self.peak, self._p.memory_info().rss / 2**20)
+            k += 1
+            if k % slow_every == 0:          # every 0.5 s
+                cpu, temp = psutil.cpu_percent(None), soc_temp_c()
+                if self.measuring:
+                    self.cpu.append(cpu)
+                    if temp is not None:
+                        self.temp.append(temp)
             time.sleep(interval)
 
-    def stop(self) -> float:
+    def stop(self) -> dict:
         self._stop.set()
-        return self.peak
+        return {"peak_rss_mb": self.peak,
+                "cpu_mean_pct": float(np.mean(self.cpu)) if self.cpu else None,
+                "temp_start_c": self.temp[0] if self.temp else None,
+                "temp_max_c": max(self.temp) if self.temp else None}
+
+
+def apply_overrides(cfg: dict, items: list[str]) -> None:
+    """--set asr.beam_size=5 -> cfg["asr"]["beam_size"] = 5 (value parsed as YAML: numbers, booleans)."""
+    import yaml
+
+    for item in items:
+        key, _, value = item.partition("=")
+        if not value:
+            raise SystemExit(f"--set {item}: expected KEY=VALUE")
+        *path, last = key.split(".")
+        d = cfg
+        for k in path:
+            d = d.setdefault(k, {})
+        d[last] = yaml.safe_load(value)
 
 
 def ort_op_breakdown(trace_files: list[str], top: int = 15) -> list[dict]:
@@ -95,10 +138,13 @@ def ort_op_breakdown(trace_files: list[str], top: int = 15) -> list[dict]:
     return rows
 
 
-async def run(pipe: Pipeline, cfg: dict, items: list[dict], args) -> None:
+async def run(pipe: Pipeline, cfg: dict, items: list[dict], args, mon: ResourceMonitor) -> float:
+    """Returns the wall time of the measured part (warm-up excluded) for utterances / minute."""
     if not args.no_warmup:
         print("warm-up ...")
         pipe.warmup()
+    t_start = time.perf_counter()
+    mon.measuring = True
 
     if cfg["pipeline"].get("mode") == "async":
         runner = AsyncPipeline(pipe, cfg["pipeline"].get("queue_size", 4))
@@ -142,14 +188,24 @@ async def run(pipe: Pipeline, cfg: dict, items: list[dict], args) -> None:
                 await submit(utt)
             if args.pace == "realtime":
                 await asyncio.sleep(max(0.0, FRAME / SR - (time.perf_counter() - t0)))
+        if k == len(items) - 1:
+            # end of the stream: close the last utterance even if the gap was shorter than min_silence_ms
+            for utt in vad.flush():
+                utt.uid, utt.meta = f"{it['uid']}#{n_seg}", {**meta, "t_speech_end": t_speech_end}
+                n_seg += 1
+                await submit(utt)
         if n_seg == 0:
-            print(f"warning: VAD produced no utterance for {it['uid']}")
+            print(f"warning: VAD produced no utterance for {it['uid']} (merged with the next sentence "
+                  f"if --gap < min_silence_ms)")
         print(f"[{k + 1}/{len(items)}] fed {it['uid']} ({len(audio) / SR:.1f}s, {n_seg} segment(s))")
     await join()
+    wall = time.perf_counter() - t_start
+    mon.measuring = False
     if cfg["pipeline"].get("mode") == "async":
         await runner.stop()
     else:
         task.cancel()
+    return wall
 
 
 def main() -> None:
@@ -157,13 +213,16 @@ def main() -> None:
     ap.add_argument("config")
     ap.add_argument("--manifest", default=str(ROOT / "data" / "fleurs" / "manifest.jsonl"))
     ap.add_argument("--lang", choices=["en", "ko", "both"], default="both")
-    ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--limit", type=int, default=0,
+                    help="keep the first N utterances of EACH language (quick test runs)")
     ap.add_argument("--pace", choices=["realtime", "fast"], default="realtime")
     ap.add_argument("--gap", type=float, default=1.0)
     ap.add_argument("--oracle-vad", action="store_true")
     ap.add_argument("--no-warmup", action="store_true", help="measure the cold start")
     ap.add_argument("--profile", action="store_true", help="ONNX Runtime profiling of the TTS")
     ap.add_argument("--min-silence-ms", type=int, help="override vad.min_silence_ms (ablation)")
+    ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
+                    help="override a config field, e.g. asr.beam_size=5 (repeatable, for ablations)")
     ap.add_argument("--tag", default="", help="suffix of the run folder, e.g. 'beam5' for an ablation")
     args = ap.parse_args()
 
@@ -172,23 +231,26 @@ def main() -> None:
     if args.min_silence_ms is not None:
         cfg["vad"]["min_silence_ms"] = args.min_silence_ms
         args.tag = args.tag or f"sil{args.min_silence_ms}"
+    if args.set:
+        apply_overrides(cfg, args.set)
+        args.tag = args.tag or "_".join(s.replace("=", "-") for s in args.set)
     items = [json.loads(l) for l in open(args.manifest, encoding="utf-8")]
     items = [it for it in items if args.lang == "both" or it["lang"] == args.lang]
     if args.limit:
-        items = items[: args.limit]
+        kept = {lang: [it for it in items if it["lang"] == lang][: args.limit] for lang in ("en", "ko")}
+        # alternate EN / KO, like a conversation
+        items = [it for pair in zip(kept["en"], kept["ko"]) for it in pair] or kept["en"] or kept["ko"]
 
     run_name = datetime.now().strftime("%Y%m%d-%H%M%S") + (f"-{args.tag}" if args.tag else "")
     out = ROOT / "results" / cfg["name"] / run_name
     writer = RecordWriter(out / "records.jsonl")
-    mem = PeakRSS()
+    mon = ResourceMonitor()
     pipe = Pipeline(cfg, emit=lambda e, p: None, on_record=writer.write, profile=args.profile)
     print("model load time (s):", {k: round(v, 2) for k, v in pipe.load_s.items()})
-    t0 = time.perf_counter()
-    asyncio.run(run(pipe, cfg, items, args))
-    wall = time.perf_counter() - t0
+    wall = asyncio.run(run(pipe, cfg, items, args, mon))
     writer.close()
     info = {"config": cfg, "args": vars(args), "n_items": len(items), "wall_s": wall,
-            "peak_rss_mb": mem.stop(), "load_s": pipe.load_s}
+            **mon.stop(), "load_s": pipe.load_s}
     if args.profile:
         traces = [shutil.move(f, out / Path(f).name) for f in pipe.tts.end_profiling()]
         rows = ort_op_breakdown([str(t) for t in traces])

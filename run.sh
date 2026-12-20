@@ -1,18 +1,24 @@
 #!/usr/bin/env bash
 # Start the live translator on the Pi (same role as Lab 7's run.sh).
 # Usage: ./run.sh [config]            default: configs/s1_int8.yaml
-#        EXTRAS=s0,s1 ./run.sh configs/s0_baseline.yaml   (the baseline needs torch)
+# The first run creates .venv with every extra needed on the Pi (S0 torch, S1 runtimes, Hailo, evaluation, tests);
+# it is re-installed only if EXTRAS changes.
 set -e
 cd "$(dirname "$0")"
 CONFIG="${1:-configs/s1_int8.yaml}"
-EXTRAS="${EXTRAS:-s1,hailo}"
+EXTRAS="${EXTRAS:-s0,s1,hailo,eval,dev}"
 
 if [ ! -d .venv ]; then
-  # --system-site-packages: sees hailo_platform installed by `sudo apt install hailo-all`
+  # --system-site-packages: sees hailo_platform (python3-hailort 4.20, installed in Lab 6)
   python3 -m venv --system-site-packages .venv
-  .venv/bin/pip install -q -e ".[${EXTRAS}]"
 fi
 source .venv/bin/activate
+if [ "$(cat .venv/.extras 2>/dev/null)" != "$EXTRAS" ]; then
+  echo "[run.sh] installing the project with extras [$EXTRAS] (first time: several minutes) ..."
+  pip install -q --upgrade pip
+  pip install -q -e ".[${EXTRAS}]"
+  echo "$EXTRAS" > .venv/.extras
+fi
 [ -f models/silero/silero_vad.onnx ] || python scripts/setup_models.py piper silero
 
 export TRANSLATOR_CONFIG="$CONFIG"

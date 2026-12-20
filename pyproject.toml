@@ -26,7 +26,7 @@ dependencies = [
 s0 = ["torch"]
 # S1: INT8 runtimes
 s1 = ["faster-whisper", "ctranslate2"]
-# S2: HailoRT is NOT on PyPI -> `sudo apt install hailo-all` on the Pi, then create the venv with
+# S2: HailoRT is NOT on PyPI -> python3-hailort 4.20 installed with apt in Lab 6, then create the venv with
 # `python3 -m venv --system-site-packages .venv` so hailo_platform is visible.
 # As in Lab 6 (hailo-venv), the HailoRT bindings are built against numpy 1.x -> pin numpy<2.
 hailo = ["numpy<2", "faster-whisper", "ctranslate2"]

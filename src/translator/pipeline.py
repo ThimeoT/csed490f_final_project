@@ -74,7 +74,8 @@ class Pipeline:
     # ---- steps (shared by the sequential and the async pipeline) ----
     def step_asr_mt(self, utt: Utterance, queue_depth: int = 0) -> UtteranceRecord:
         rec = UtteranceRecord(uid=utt.uid, config=self.cfg["name"], duration_s=utt.duration_s,
-                              t_vad_end=utt.t_vad_end, queue_depth=queue_depth, meta=utt.meta)
+                              t_vad_end=utt.t_vad_end, queue_depth=queue_depth, meta=utt.meta,
+                              vad_s=utt.vad_s, vad_frames=utt.vad_frames)
         rec.t_asr_start = now()
         if self.router is not None:
             rec.net_rtt_ms = self.router.rtt_ms
@@ -90,8 +91,11 @@ class Pipeline:
 
         if self.router is not None:
             reason = self.router.post_asr(r.avg_logprob)
-            if reason and self._offload(utt, rec, reason):
-                return self._caption(rec)
+            if reason:
+                edge_asr_s = rec.t_asr_end - rec.t_asr_start
+                if self._offload(utt, rec, reason):
+                    rec.edge_asr_s = edge_asr_s   # edge work thrown away, kept for the analysis
+                    return self._caption(rec)
             self.router.stats["edge"] += 1
 
         rec.mt_text = self.mt.translate(rec.asr_text, rec.src_lang, rec.tgt_lang)
@@ -106,10 +110,13 @@ class Pipeline:
         except Exception as e:
             log.warning("utterance %s: cloud request failed (%s) -> processed on the edge", utt.uid, e)
             return False   # network failure -> fall back to the edge tier
+        rec.cloud_roundtrip_s, rec.cloud_server_s = now() - t0, d.get("server_s")
         log.info("utterance %s (%.1f s) -> cloud [%s], %.0f ms round trip",
-                 utt.uid, utt.duration_s, reason, (now() - t0) * 1000)
+                 utt.uid, utt.duration_s, reason, rec.cloud_roundtrip_s * 1000)
         self.router.stats[reason] += 1
         rec.route, rec.route_reason = "cloud", reason
+        # the cloud tier does ASR + MT in one request: no edge ASR / MT split for this utterance
+        rec.asr_encoder_s = rec.asr_decoder_s = rec.asr_tokens = rec.mt_tokens = None
         rec.asr_text, rec.src_lang, rec.asr_avg_logprob = d["text"], d["lang"], d.get("avg_logprob")
         rec.mt_text, rec.tgt_lang = d["translation"], d["tgt_lang"]
         rec.t_asr_end = rec.t_mt_end = now()
@@ -121,6 +128,7 @@ class Pipeline:
         return rec
 
     def step_tts(self, rec: UtteranceRecord) -> UtteranceRecord:
+        rec.t_tts_start = now()
         for chunk in self.tts.synthesize(rec.mt_text, rec.tgt_lang):
             if not rec.t_first_audio:
                 rec.t_first_audio = now()

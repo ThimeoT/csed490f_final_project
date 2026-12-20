@@ -6,9 +6,12 @@ Latencies in ms, summarised as mean / p50 / p95 / max (Lab 7 style), measured fr
   caption_ms = t_mt_end - t_vad_end         first translated caption
   audio_ms   = t_first_audio - t_vad_end    first playable audio chunk
   queue_ms   = t_asr_start - t_vad_end      time waiting before ASR starts
-Per stage: ASR (encoder / decoder when available), MT, TTS; decoder tokens/s (ASR and MT);
+Per stage: VAD (compute per utterance and per 32 ms frame), ASR (encoder / decoder), MT, TTS (from the
+moment the TTS worker starts, so the async TTS queue wait is not counted), network transfer of offloaded
+utterances (round trip - cloud compute = RTT + serialization); decoder tokens/s (ASR and MT);
 cold start (first utterance) vs steady state (Lab 6); model load time; offload ratio for S3.
-Throughput: RTF = processing time / audio duration; utterances per minute over the run.
+Throughput: RTF = processing time (VAD + ASR + MT + TTS compute) / audio duration; utterances per minute
+over the measured part of the run (warm-up excluded). Resources: peak RSS, mean CPU load, SoC temperature.
 Quality: WER (EN) / CER (KO) of the ASR, BLEU + chrF of the translation (sacrebleu).
 """
 from __future__ import annotations
@@ -70,13 +73,18 @@ def summarize(run: Path) -> dict:
     df, info = load_run(run)
     df = df.sort_values("t_vad_end").reset_index(drop=True)
     ms = 1000.0
+    # records written before t_tts_start existed: fall back to the end of MT
+    tts_start = df.t_tts_start.where(df.t_tts_start > 0, df.t_mt_end) if "t_tts_start" in df else df.t_mt_end
     lat = {
         "caption_ms": (df.t_mt_end - df.t_vad_end) * ms,      # end of speech -> first caption
         "audio_ms": (df.t_first_audio - df.t_vad_end) * ms,   # end of speech -> first audio (TTFA)
         "queue_ms": (df.t_asr_start - df.t_vad_end) * ms,     # waiting in the queue (Lab 7 queue_ms)
         "asr_ms": (df.t_asr_end - df.t_asr_start) * ms,
         "mt_ms": (df.t_mt_end - df.t_asr_end) * ms,
-        "tts_ms": (df.t_tts_end - df.t_mt_end) * ms,
+        "tts_ms": (df.t_tts_end - tts_start) * ms,
+        "vad_ms": df.get("vad_s", pd.Series(dtype=float)) * ms,
+        "net_ms": (df.get("cloud_roundtrip_s", pd.Series(dtype=float))
+                   - df.get("cloud_server_s", pd.Series(dtype=float))) * ms,
         "asr_encoder_ms": df.get("asr_encoder_s", pd.Series(dtype=float)) * ms,
         "asr_decoder_ms": df.get("asr_decoder_s", pd.Series(dtype=float)) * ms,
     }
@@ -84,6 +92,9 @@ def summarize(run: Path) -> dict:
            "min_silence_ms": info["config"]["vad"].get("min_silence_ms")}
     for k, s in lat.items():
         stats(row, k, s)
+    if "vad_frames" in df and df.vad_frames.sum() > 0:
+        # per-frame VAD cost: must stay far below the 32 ms of audio in a frame to keep up with real time
+        row["vad_frame_ms"] = float(df.vad_s.sum() / df.vad_frames.sum() * ms)
 
     # perceived latency: from the REAL end of speech (includes the VAD silence wait), realtime pace only.
     # One value per FLEURS sentence, on its last VAD segment (the one closed after the last word).
@@ -111,10 +122,12 @@ def summarize(run: Path) -> dict:
         row["first_audio_ms"] = float(lat["audio_ms"].iloc[0])
         row["steady_audio_ms_p50"] = float(lat["audio_ms"].iloc[1:].median())
 
-    busy = (df.t_tts_end - df.t_asr_start).sum()
+    busy = (lat["asr_ms"].fillna(0) + lat["mt_ms"].fillna(0) + lat["tts_ms"].fillna(0)
+            + lat["vad_ms"].fillna(0)).sum() / ms
     row["rtf"] = float(busy / df.duration_s.sum())
     row["utt_per_min"] = 60 * len(df) / info["wall_s"]
-    row["peak_rss_mb"] = info["peak_rss_mb"]
+    for k in ("peak_rss_mb", "cpu_mean_pct", "temp_start_c", "temp_max_c"):
+        row[k] = info.get(k)
     row["load_s"] = info.get("load_s", {}).get("total")
     row["offload_ratio"] = float((~edge).mean())
     if "route_reason" in df:
@@ -137,7 +150,8 @@ def main() -> None:
     table = pd.DataFrame([summarize(r) for r in args.runs])
     args.csv.parent.mkdir(parents=True, exist_ok=True)
     table.to_csv(args.csv, index=False)
-    with pd.option_context("display.max_columns", None, "display.width", 200, "display.precision", 3):
+    with pd.option_context("display.max_columns", None, "display.max_rows", None, "display.width", 200,
+                           "display.precision", 3):
         print(table.set_index(["config", "run"]).T)
 
     if args.plot:

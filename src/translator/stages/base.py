@@ -15,6 +15,23 @@ def other_lang(lang: str) -> str:
     return "ko" if lang == "en" else "en"
 
 
+# Decoding limits shared by ALL backends (S0, S1, S2 and the cloud tier), so that conditions differ only by
+# the optimisation under test. Greedy / beam decoding sometimes degenerates into a loop ("이봐, 이봐, ...")
+# until the maximum length, which costs seconds and inflates p95 latency: the output length is capped
+# relative to the input and repeated n-grams are forbidden.
+NO_REPEAT_NGRAM = 4
+
+
+def mt_max_tokens(n_src_tokens: int) -> int:
+    """A translation is rarely more than twice as long (in tokens) as its source."""
+    return min(256, 2 * n_src_tokens + 10)
+
+
+def asr_max_tokens(duration_s: float) -> int:
+    """~15 tokens per second of speech is above fast Korean speech; 448 = Whisper's maximum length."""
+    return min(440, int(15 * duration_s) + 10)
+
+
 @dataclass
 class ASRResult:
     text: str

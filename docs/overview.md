@@ -73,7 +73,8 @@ src/translator/
                      chosen by the `backend:` field of the YAML file (registry.py)
     vad_silero.py      voice activity detection (ONNX Runtime) + sentence segmentation
     asr_hf.py          Whisper with PyTorch (S0)       asr_faster_whisper.py  Whisper with CTranslate2 (S1)
-    asr_hailo.py       Whisper encoder on Hailo (S2, decoder not written yet)
+    asr_hailo.py       Whisper encoder on Hailo + CPU decoder of whisper_ct2.py (S2)
+    whisper_ct2.py     Whisper encoder / decoder split (CTranslate2), decoder shared by S1 and S2
     mt_hf.py           NLLB with PyTorch (S0)          mt_ct2.py              NLLB with CTranslate2 (S1)
     tts_piper.py       Piper, English and Korean       cloud.py               client of the cloud tier
   pipeline.py        sequential and asynchronous execution, routing to the cloud tier
@@ -88,7 +89,7 @@ cloud/               cloud tier: server, setup.sh (installation), start.sh (star
 bench/run_bench.py   replays FLEURS files through the real pipeline and records timings
 bench/analyze.py     builds the comparison table and plots from one or several runs
 scripts/             setup_models.py, download_fleurs.py, cloud.py (cloud instance), smoke_e2e.py
-tests/               19 tests that need no model download (except the Piper test)
+tests/               23 tests; the Piper and VAD tests are skipped until the models are downloaded
 run.sh               starts the edge server on the Pi
 ```
 
@@ -102,11 +103,13 @@ as the live server. `bench/analyze.py` reports (latencies in milliseconds: mean,
 | `caption_ms`, `audio_ms` | end of speech detected → first translated caption / first audio chunk |
 | `perceived_caption_ms`, `perceived_audio_ms` | real end of speech → same; includes the 500 milliseconds of silence waiting (`vad_wait_ms`) |
 | `queue_ms` | time a sentence waits before transcription starts (Lab 7 metric) |
-| `asr_ms`, `mt_ms`, `tts_ms`, encoder / decoder times | per-stage latency |
+| `vad_ms`, `vad_frame_ms` | voice activity detection compute, per sentence and per 32 ms frame |
+| `asr_ms`, `mt_ms`, `tts_ms`, encoder / decoder times | per-stage latency (encoder / decoder in S0, S1 and S2) |
+| `net_ms` | sentences sent to the cloud tier: round trip minus cloud compute = network transfer |
 | `asr_tokens_per_s`, `mt_tokens_per_s` | decoder speed (Labs 7 and 8 metric) |
-| `rtf`, `utt_per_min` | real-time factor (processing time / audio duration), sentences per minute |
+| `rtf`, `utt_per_min` | real-time factor (compute time / audio duration), sentences per minute (warm-up excluded) |
 | `first_audio_ms` vs `steady_audio_ms_p50`, `load_s` | cold start vs steady state (Lab 6), model load time (Lab 8) |
-| `peak_rss_mb` | peak memory of the process |
+| `peak_rss_mb`, `cpu_mean_pct`, `temp_max_c` | peak memory of the process, mean processor load, Pi temperature |
 | word error rate (English), character error rate (Korean) | transcription quality against FLEURS references, after normalization (lowercase, no punctuation, no spaces in Korean) |
 | BLEU, chrF | translation quality against FLEURS references |
 | `offload_ratio`, `offload_<reason>` | share of sentences sent to the cloud tier, and why |
@@ -114,7 +117,8 @@ as the live server. `bench/analyze.py` reports (latencies in milliseconds: mean,
 
 Useful options: `--pace realtime|fast`, `--gap` (silence between sentences: 1.0 for isolated sentences,
 0.3 for continuous speech), `--no-warmup` (cold start), `--min-silence-ms` (ablation 300 / 500 / 800),
-`--oracle-vad` (skip voice activity detection), `--tag` (name of the run folder).
+`--oracle-vad` (skip voice activity detection), `--set KEY=VALUE` (change one config field, for the S1
+ablations, e.g. `--set asr.beam_size=5`), `--tag` (name of the run folder).
 
 ## 6. How to run
 
@@ -128,7 +132,7 @@ python scripts/smoke_e2e.py configs/s1_int8.yaml        # end-to-end test withou
 
 Raspberry Pi (Raspberry Pi OS 64-bit, Python 3.11):
 ```bash
-sudo apt install hailo-all          # Hailo runtime, not available on PyPI
+hailortcli fw-control identify      # HailoRT 4.20 from Lab 6 (do not install hailo-all)
 ./run.sh configs/s2_npu.yaml        # creates .venv (sees the system Hailo package, numpy<2), starts the server
 # from the laptop: ssh -L 8000:localhost:8000 pi@raspberrypi.local, then open http://localhost:8000
 python bench/run_bench.py configs/s0_baseline.yaml
@@ -159,7 +163,7 @@ Safety nets: a billing reminder at the end of every cloud run, and the instance 
 | Edge server + browser page, `run.sh` | written, server starts; never used with a real microphone |
 | Cloud server, `cloud.py up/down`, SSH tunnel, idle auto-stop | written; never run on a real Vast.ai instance |
 | `download_fleurs.py` | written; never run (layout of the FLEURS files to confirm) |
-| Hailo backend (S2) | encoder wrapper written with the Lab 6 API; input spectrogram and processor decoder **not written** |
+| Hailo backend (S2) | written: log-mel input, Hailo encoder (Lab 6 API), CTranslate2 decoder on the processor (shared with S1; checked on the laptop with a 10 s encoder output). **Never run on the Hailo**: HEF file, its input shape and `chunk_s` to confirm |
 | Anything on the Raspberry Pi | **not done yet** |
 
 Laptop indications only (not representative of the Pi): first audio about 8.7 seconds after the end of a
@@ -168,10 +172,9 @@ C2 about 2.5–4.5 s, C3 about 1.5–2.5 s for sentences sent to the cloud tier.
 
 ## 8. Remaining steps
 
-1. **Commit and push** the repository (nothing is committed yet).
-2. **Download the evaluation set**: `python scripts/download_fleurs.py --n 50`, check that the file layout
+1. **Download the evaluation set**: `python scripts/download_fleurs.py --n 50`, check that the file layout
    assumption holds and that 50 English + 50 Korean sentences are produced.
-3. **Feasibility on the Raspberry Pi** (phase P1), results to write in `docs/feasibility.md`:
+2. **Feasibility on the Raspberry Pi** (phase P1), results to write in `docs/feasibility.md`:
    - install with `run.sh`; check that `hailo_platform` imports in the virtual environment with `numpy<2`
      and that faster-whisper / CTranslate2 still work;
    - run `smoke_e2e.py` with `s1_int8.yaml`, then with `s0_baseline.yaml` (check memory: about 2.8 GB of weights);
@@ -179,16 +182,17 @@ C2 about 2.5–4.5 s, C3 about 1.5–2.5 s for sentences sent to the cloud tier.
    - get the Whisper encoder `.hef` for Hailo-8L from Hailo's examples (`hailo-apps`, speech recognition)
      and note its exact input shape;
    - test the live demo in the browser through `ssh -L 8000:localhost:8000`.
-4. **Baseline C1** (phase P2): full benchmark of `s0_baseline.yaml` on the Pi.
-5. **S1 and ablations** (phase P3): `s1_int8.yaml`, then one change at a time (beam 5, 32-bit floats,
-   `--min-silence-ms 300/500/800`, cold start); choose the silence value kept for all conditions.
-6. **Hailo backend** (phase P4): in `asr_hailo.py`, write the log-mel input matching the `.hef` input shape
-   and the Whisper decoder on the processor with key-value cache (ONNX Runtime or CTranslate2); measure
-   encoder vs decoder time; run `s2_npu.yaml` (condition C2), including continuous speech (`--gap 0.3`).
-7. **Cloud tier** (phase P5): first real `cloud.py up` (check CUDA libraries, NLLB-3.3B conversion, idle
+3. **Baseline C1** (phase P2): full benchmark of `s0_baseline.yaml` on the Pi.
+4. **S1 and ablations** (phase P3): `s1_int8.yaml`, then one change at a time with `--set` (beam 5,
+   32-bit floats), `--min-silence-ms 300/500/800`, cold start; choose the silence value kept for all conditions.
+5. **Hailo backend** (phase P4): put the encoder `.hef` in `models/hailo/`, check the input shape printed at
+   start-up against `chunk_s` (the code handles [mels, frames] and [frames, mels] layouts), compare the
+   transcriptions with S1 on a few sentences; run `s2_npu.yaml` (condition C2), including continuous
+   speech (`--gap 0.3`).
+6. **Cloud tier** (phase P5): first real `cloud.py up` (check CUDA libraries, NLLB-3.3B conversion, idle
    auto-stop with `CONTAINER_ID` / `CONTAINER_API_KEY`), then `s3_hybrid.yaml` (condition C3); tune the router
    thresholds on a held-out part of the sentences; always finish with `cloud.py down`.
-8. **Final evaluation** (phase P6): final runs C1 / C2 / C3 on the same sentences and hardware (note the Pi
+7. **Final evaluation** (phase P6): final runs C1 / C2 / C3 on the same sentences and hardware (note the Pi
    temperature, cooler on), comparison table and plots with `analyze.py`, report, slides, live demo.
-9. *Optional* (stage S4): streaming transcription and translation before the end of the sentence, the only
+8. *Optional* (stage S4): streaming transcription and translation before the end of the sentence, the only
    way to go below the floor set by the silence waiting and the first synthesized audio chunk.

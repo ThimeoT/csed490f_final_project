@@ -6,8 +6,15 @@ cd "$(dirname "$0")"
 
 if [ ! -f .deps_ok ]; then
   echo "[setup] installing Python dependencies (first time only, a few minutes) ..."
-  python3 -m pip install -q --upgrade pip
-  python3 -m pip install -q -r requirements.txt
+  # Vast.ai images use a uv virtual environment (Lab 8), which may have no pip module
+  if python3 -m pip --version >/dev/null 2>&1; then
+    python3 -m pip install -q --upgrade pip
+    python3 -m pip install -q -r requirements.txt
+  elif command -v uv >/dev/null; then
+    uv pip install -q --python "$(command -v python3)" -r requirements.txt
+  else
+    echo "[setup] ERROR: neither pip nor uv is available for $(command -v python3)"; exit 1
+  fi
   command -v tmux >/dev/null || (apt-get update -qq && apt-get install -y -qq tmux)
   touch .deps_ok
 else

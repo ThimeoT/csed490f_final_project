@@ -75,3 +75,51 @@ def test_speech_end_sample():
 
     audio = np.concatenate([np.full(16_000, 0.5, np.float32), np.zeros(8_000, np.float32)])
     assert abs(speech_end_sample(audio) - 16_000) <= 320
+
+
+def test_segmenter_flush_closes_the_last_utterance():
+    seg = Segmenter(threshold=0.5, min_silence_ms=500, speech_pad_ms=0)
+    frame = np.ones(FRAME, dtype=np.float32)
+    assert all(seg.push(frame, 0.9) is None for _ in range(10))   # stream ends during speech
+    utt = seg.flush()
+    assert utt is not None and len(utt.audio) == 10 * FRAME
+    assert seg.flush() is None                                     # nothing left
+
+
+def test_bench_overrides():
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
+    from run_bench import apply_overrides
+
+    cfg = {"asr": {"beam_size": 1, "compute_type": "int8"}}
+    apply_overrides(cfg, ["asr.beam_size=5", "asr.compute_type=float32", "pipeline.mode=async"])
+    assert cfg == {"asr": {"beam_size": 5, "compute_type": "float32"}, "pipeline": {"mode": "async"}}
+
+
+def test_hailo_input_layout():
+    from translator.stages.asr_hailo import _to_hef_layout
+
+    mel = np.arange(80 * 1000, dtype=np.float32).reshape(80, 1000)
+    assert np.array_equal(_to_hef_layout(mel, (80, 1000)), mel)
+    assert np.array_equal(_to_hef_layout(mel, (1, 1000, 80))[0], mel.T)     # NHWC, frames x mels
+    with pytest.raises(ValueError):
+        _to_hef_layout(mel, (80, 500))                                     # wrong chunk_s
+
+
+MODELS = Path(__file__).resolve().parents[1] / "models"
+SILERO, VOICE = MODELS / "silero" / "silero_vad.onnx", MODELS / "piper" / "en_US-lessac-medium.onnx"
+
+
+@pytest.mark.skipif(not (SILERO.exists() and VOICE.exists()), reason="silero / piper models not downloaded")
+def test_silero_vad_cuts_speech_and_reports_its_compute_time():
+    from translator.stages.tts_piper import PiperTTS
+    from translator.stages.vad_silero import SileroVAD
+
+    chunks = list(PiperTTS({"voices": {"en": str(VOICE)}}).synthesize("Where is the station?", "en"))
+    x = np.frombuffer(b"".join(c.pcm16 for c in chunks), np.int16).astype(np.float32) / 32768
+    sr = chunks[0].sample_rate
+    speech = np.interp(np.arange(0, len(x) / sr, 1 / 16_000), np.arange(len(x)) / sr, x).astype(np.float32)
+    vad = SileroVAD({"model": str(SILERO), "min_silence_ms": 500})
+    utts = vad.feed(np.concatenate([np.zeros(8_000, np.float32), speech])) + vad.flush()
+    assert len(utts) == 1
+    assert utts[0].vad_frames > 0 and utts[0].vad_s > 0

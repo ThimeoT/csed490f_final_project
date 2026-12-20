@@ -16,6 +16,7 @@ still billed until `python scripts/cloud.py down` destroys the instance.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import subprocess
@@ -119,7 +120,10 @@ def _mt(text: str, src: str, tgt: str) -> str:
     tok = M["tok"]
     tok.src_lang = NLLB[src]
     toks = tok.convert_ids_to_tokens(tok.encode(text))
-    hyp = M["mt"].translate_batch([toks], target_prefix=[[NLLB[tgt]]], beam_size=1)[0].hypotheses[0][1:]
+    # same decoding limits as the edge tier (src/translator/stages/base.py: NO_REPEAT_NGRAM, mt_max_tokens)
+    hyp = M["mt"].translate_batch([toks], target_prefix=[[NLLB[tgt]]], beam_size=1,
+                                  max_decoding_length=min(256, 2 * len(toks) + 10) + 1,
+                                  no_repeat_ngram_size=4)[0].hypotheses[0][1:]
     return tok.decode(tok.convert_tokens_to_ids(hyp), skip_special_tokens=True).strip()
 
 
@@ -137,9 +141,11 @@ def health() -> dict:
             "idle_stop_min": IDLE_STOP_MIN}
 
 
+# Model calls run in a worker thread (asyncio.to_thread): blocking the event loop would also block /ping,
+# so the edge router would measure the inference time as network RTT and believe the cloud tier is down.
 @app.post("/asr")
 async def asr(request: Request, lang: str | None = None) -> dict:
-    return _asr(_audio(await request.body()), lang)
+    return await asyncio.to_thread(_asr, _audio(await request.body()), lang)
 
 
 class MTReq(BaseModel):
@@ -155,8 +161,14 @@ def mt(req: MTReq) -> dict:
 
 @app.post("/asr_mt")
 async def asr_mt(request: Request, lang: str | None = None) -> dict:
+    audio = _audio(await request.body())
+    return await asyncio.to_thread(_asr_mt, audio, lang)
+
+
+def _asr_mt(audio: np.ndarray, lang: str | None) -> dict:
+    """server_s = GPU compute only; the edge subtracts it from its round trip to get the network time."""
     t0 = time.perf_counter()
-    r = _asr(_audio(await request.body()), lang)
+    r = _asr(audio, lang)
     tgt = "ko" if r["lang"] == "en" else "en"
     r.update(translation=_mt(r["text"], r["lang"], tgt), tgt_lang=tgt, server_s=time.perf_counter() - t0)
     return r

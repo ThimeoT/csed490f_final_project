@@ -14,11 +14,11 @@ vad:
 
 asr:
   backend: hailo_whisper
-  model: base
-  encoder_hef: models/hailo/whisper_base_encoder.hef
-  decoder: models/hailo/whisper_base_decoder
+  model: base                # faster-whisper model: log-mel front-end, tokenizer, CPU decoder (CTranslate2)
+  compute_type: int8         # CPU decoder in INT8, as in S1
+  encoder_hef: models/hailo/whisper_base_encoder.hef   # encoder compiled for Hailo-8L
   beam_size: 1
-  chunk_s: 10
+  chunk_s: 10                # fixed input length of the Hailo encoder (to confirm in P1)
 
 mt:
   backend: ct2_nllb

@@ -2,7 +2,7 @@
 Conversion: scripts/setup_models.py (runs ct2-transformers-converter)."""
 from __future__ import annotations
 
-from translator.stages.base import MT, NLLB_CODES
+from translator.stages.base import MT, NLLB_CODES, NO_REPEAT_NGRAM, mt_max_tokens
 
 
 class CT2NLLBMT(MT):
@@ -21,8 +21,9 @@ class CT2NLLBMT(MT):
             return ""
         self.tok.src_lang = NLLB_CODES[src]
         tokens = self.tok.convert_ids_to_tokens(self.tok.encode(text))
-        res = self.tr.translate_batch([tokens], target_prefix=[[NLLB_CODES[tgt]]],
-                                      beam_size=self.beam, max_decoding_length=256)
+        res = self.tr.translate_batch([tokens], target_prefix=[[NLLB_CODES[tgt]]], beam_size=self.beam,
+                                      max_decoding_length=mt_max_tokens(len(tokens)) + 1,  # + language token
+                                      no_repeat_ngram_size=NO_REPEAT_NGRAM)
         out = res[0].hypotheses[0][1:]  # drop the target-language token
         self.last_n_tokens = len(out)
         return self.tok.decode(self.tok.convert_tokens_to_ids(out), skip_special_tokens=True).strip()

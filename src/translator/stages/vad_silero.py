@@ -73,10 +73,19 @@ class Segmenter:
         if self._silence >= self.min_silence_frames or len(self._buf) >= self.max_frames:
             # keep `pad` frames of trailing silence, drop the rest
             keep = len(self._buf) - max(0, self._silence - self.pad_frames)
-            audio = np.concatenate(self._buf[:keep]).astype(np.float32)
-            self._in_speech, self._buf, self._history = False, [], []
-            return Utterance(uid=f"u{next(self._ids)}", audio=audio, t_vad_end=self.clock())
+            return self._close(keep)
         return None
+
+    def _close(self, keep: int) -> Utterance:
+        audio = np.concatenate(self._buf[:keep]).astype(np.float32)
+        self._in_speech, self._buf, self._history, self._silence = False, [], [], 0
+        return Utterance(uid=f"u{next(self._ids)}", audio=audio, t_vad_end=self.clock())
+
+    def flush(self) -> Utterance | None:
+        """End of the stream: closes the utterance in progress, if any (else it would be lost)."""
+        if not self._in_speech or not self._buf:
+            return None
+        return self._close(len(self._buf) - max(0, self._silence - self.pad_frames))
 
 
 class SileroVAD:
@@ -87,6 +96,8 @@ class SileroVAD:
         self.seg = Segmenter(cfg.get("threshold", 0.5), cfg.get("min_silence_ms", 500),
                              cfg.get("speech_pad_ms", 100), cfg.get("max_utterance_s", 20))
         self._rest = np.zeros(0, dtype=np.float32)
+        # VAD compute time since the last closed utterance (per-stage latency of Table 2)
+        self._vad_s, self._vad_frames = 0.0, 0
 
     def feed(self, audio: np.ndarray) -> list[Utterance]:
         audio = np.concatenate([self._rest, audio.astype(np.float32)])
@@ -95,7 +106,21 @@ class SileroVAD:
         out = []
         for i in range(0, n, FRAME):
             frame = audio[i:i + FRAME]
-            utt = self.seg.push(frame, self.model(frame))
+            t0 = time.perf_counter()
+            prob = self.model(frame)
+            self._vad_s += time.perf_counter() - t0
+            self._vad_frames += 1
+            utt = self.seg.push(frame, prob)
             if utt is not None:
-                out.append(utt)
+                out.append(self._stamp(utt))
         return out
+
+    def flush(self) -> list[Utterance]:
+        utt = self.seg.flush()
+        return [] if utt is None else [self._stamp(utt)]
+
+    def _stamp(self, utt: Utterance) -> Utterance:
+        """Attaches the VAD compute time of the frames processed for this utterance."""
+        utt.vad_s, utt.vad_frames = self._vad_s, self._vad_frames
+        self._vad_s, self._vad_frames = 0.0, 0
+        return utt

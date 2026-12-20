@@ -20,6 +20,8 @@ class Utterance:
     audio: np.ndarray            # float32, 16 kHz mono
     t_vad_end: float             # perf_counter() when the VAD closed the utterance
     meta: dict = field(default_factory=dict)  # e.g. FLEURS id + references in benchmarks
+    vad_s: float | None = None   # VAD compute time of the frames that led to this utterance
+    vad_frames: int = 0          # number of 32 ms frames processed by the VAD for it
 
     @property
     def duration_s(self) -> float:
@@ -43,6 +45,7 @@ class UtteranceRecord:
     t_asr_start: float = 0.0
     t_asr_end: float = 0.0
     t_mt_end: float = 0.0        # = first translated caption sent
+    t_tts_start: float = 0.0     # TTS worker starts (after waiting in the TTS queue in async mode)
     t_first_audio: float = 0.0   # first playable TTS chunk
     t_tts_end: float = 0.0
     # stage-internal durations (s), filled when the backend can measure them
@@ -50,7 +53,13 @@ class UtteranceRecord:
     asr_decoder_s: float | None = None
     asr_tokens: int | None = None    # generated tokens -> decoder tokens/s (Lab 7/8 metric)
     mt_tokens: int | None = None
-    net_rtt_ms: float | None = None
+    vad_s: float | None = None       # VAD compute time for this utterance (all its frames)
+    vad_frames: int = 0
+    net_rtt_ms: float | None = None  # last RTT probe of the router
+    # offloaded utterances (S3): network transfer = round trip - cloud compute (RTT + serialization)
+    cloud_roundtrip_s: float | None = None
+    cloud_server_s: float | None = None
+    edge_asr_s: float | None = None  # edge ASR time spent before a post-ASR (low confidence) offload
     queue_depth: int = 0
     meta: dict = field(default_factory=dict)
 
