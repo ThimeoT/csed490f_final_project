@@ -31,7 +31,10 @@ from pydantic import BaseModel
 ASR_MODEL = os.environ.get("ASR_MODEL", "large-v3-turbo")
 MT_MODEL = os.environ.get("MT_MODEL", "models/nllb-3.3B-ct2")
 MT_TOKENIZER = os.environ.get("MT_TOKENIZER", "facebook/nllb-200-3.3B")
-COMPUTE = os.environ.get("COMPUTE_TYPE", "float16")   # float16 | int8_float16
+COMPUTE = os.environ.get("COMPUTE_TYPE", "float16")   # Whisper: float16 | int8_float16
+# NLLB-3.3B: its weights are already INT8 (OpenNMT conversion). Computed in plain float16 on the RTX 4090 it
+# sometimes degenerates into special tokens only (empty translation, seen on 2026-12-21); int8_float16 is stable.
+MT_COMPUTE = os.environ.get("MT_COMPUTE_TYPE", "int8_float16")
 IDLE_STOP_MIN = float(os.environ.get("IDLE_STOP_MIN", "30"))
 NLLB = {"en": "eng_Latn", "ko": "kor_Hang"}
 
@@ -79,11 +82,12 @@ async def lifespan(app: FastAPI):
 
     log.info("loading %s (faster-whisper, %s) ...", ASR_MODEL, COMPUTE)
     M["asr"] = WhisperModel(ASR_MODEL, device="cuda", compute_type=COMPUTE)
-    log.info("loading %s (CTranslate2, %s) ...", MT_MODEL, COMPUTE)
-    M["mt"] = ctranslate2.Translator(MT_MODEL, device="cuda", compute_type=COMPUTE)
+    log.info("loading %s (CTranslate2, %s) ...", MT_MODEL, MT_COMPUTE)
+    M["mt"] = ctranslate2.Translator(MT_MODEL, device="cuda", compute_type=MT_COMPUTE)
     M["tok"] = AutoTokenizer.from_pretrained(MT_TOKENIZER)
     _asr(np.zeros(16_000, dtype=np.float32), "en")  # warm-up
-    _mt("Hello.", "en", "ko")
+    if not _mt("Thank you very much.", "en", "ko"):   # fail loudly instead of serving empty translations
+        raise RuntimeError(f"MT warm-up returned an empty translation ({MT_MODEL}, {MT_COMPUTE})")
     STATE["ready"], STATE["last_request"] = True, time.time()
     log.info("cloud tier ready: %s", gpu_info())
     threading.Thread(target=idle_watchdog, daemon=True).start()
@@ -136,7 +140,7 @@ def ping() -> dict:
 def health() -> dict:
     now = time.time()
     return {"ready": STATE["ready"], "gpu": gpu_info(), "asr_model": ASR_MODEL, "mt_model": MT_MODEL,
-            "compute_type": COMPUTE, "uptime_min": round((now - STATE["started"]) / 60, 1),
+            "compute_type": COMPUTE, "mt_compute_type": MT_COMPUTE, "uptime_min": round((now - STATE["started"]) / 60, 1),
             "requests": STATE["requests"], "idle_min": round((now - STATE["last_request"]) / 60, 1),
             "idle_stop_min": IDLE_STOP_MIN}
 
